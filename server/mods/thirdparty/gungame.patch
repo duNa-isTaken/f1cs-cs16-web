@@ -1,0 +1,30 @@
+--- a/scripting/gungame.sma
++++ b/scripting/gungame.sma
+@@ -301,12 +301,12 @@
+ 	register_menucmd(register_menuid("Terrorist_Select",1),511,"cmd_joinclass"); // old menus
+ 	register_menucmd(register_menuid("CT_Select",1),511,"cmd_joinclass"); // old menus
+ 	register_concmd("amx_gungame","cmd_gungame",ADMIN_CVAR,"<0|1> - toggles the functionality of GunGame.");
+-	register_concmd("amx_gungame_level","cmd_gungame_level",ADMIN_BAN,"<target> <level> - sets target's level. use + or - for relative, otherwise it's absolute.");
+-	register_concmd("amx_gungame_score","cmd_gungame_score",ADMIN_BAN,"<target> <score> [dont_refill] - sets target's score. use + or - for relative, otherwise it's absolute.");
+-	register_concmd("amx_gungame_vote","cmd_gungame_vote",ADMIN_VOTE,"[mode] - starts a vote to toggle GunGame.");
+-	register_concmd("amx_gungame_win","cmd_gungame_win",ADMIN_BAN,"[target] - if target, forces target to win. if no target, forces highest level player to win.");
+-	register_concmd("amx_gungame_teamplay","cmd_gungame_teamplay",ADMIN_BAN,"<0|1> [killsperlvl] [suicidepenalty] - toggles teamplay mode. optionally specify new cvar values.");
+-	register_concmd("amx_gungame_restart","cmd_gungame_restart",ADMIN_BAN,"[delay] [full] - restarts GunGame. optionally specify a delay, in seconds. if full, reloads config and everything.");
++	register_concmd("amx_gungame_level","cmd_gungame_level",ADMIN_RCON,"<target> <level> - sets target's level. use + or - for relative, otherwise it's absolute.");
++	register_concmd("amx_gungame_score","cmd_gungame_score",ADMIN_RCON,"<target> <score> [dont_refill] - sets target's score. use + or - for relative, otherwise it's absolute.");
++	register_concmd("amx_gungame_vote","cmd_gungame_vote",ADMIN_RCON,"[mode] - starts a vote to toggle GunGame.");
++	register_concmd("amx_gungame_win","cmd_gungame_win",ADMIN_RCON,"[target] - if target, forces target to win. if no target, forces highest level player to win.");
++	register_concmd("amx_gungame_teamplay","cmd_gungame_teamplay",ADMIN_RCON,"<0|1> [killsperlvl] [suicidepenalty] - toggles teamplay mode. optionally specify new cvar values.");
++	register_concmd("amx_gungame_restart","cmd_gungame_restart",ADMIN_RCON,"[delay] [full] - restarts GunGame. optionally specify a delay, in seconds. if full, reloads config and everything.");
+ 	register_srvcmd("gg_reloadweapons","cmd_reloadweapons",ADMIN_CVAR,"- reloads the weapon order and kills per level from cvars");
+ 	register_clcmd("say","cmd_say");
+ 	register_clcmd("say_team","cmd_say");
+@@ -509,7 +509,7 @@
+ 	gg_sound_knife = register_cvar("gg_sound_knife","sound/gungame/gg_knife_level.wav");
+ 	gg_sound_welcome = register_cvar("gg_sound_welcome","sound/gungame/gg_welcome.wav");
+ 	gg_sound_triple = register_cvar("gg_sound_triple","sound/gungame/gg_triple.wav");
+-	gg_sound_winner = register_cvar("gg_sound_winner","media/Half-Life03.mp3;media/Half-Life08.mp3;media/Half-Life11.mp3;media/Half-Life17.mp3");
++	gg_sound_winner = register_cvar("gg_sound_winner","sound/gungame/gg_brass_bell.wav");
+ 	gg_sound_takenlead = register_cvar("gg_sound_takenlead","sound/gungame/gg_takenlead.wav");
+ 	gg_sound_tiedlead = register_cvar("gg_sound_tiedlead","sound/gungame/gg_tiedlead.wav");
+ 	gg_sound_lostlead = register_cvar("gg_sound_lostlead","sound/gungame/gg_lostlead.wav");

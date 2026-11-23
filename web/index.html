@@ -1,0 +1,2160 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+<link rel="manifest" href="/site.webmanifest" />
+<title>Counter-Strike 1.6</title>
+<link rel="stylesheet" href="https://unpkg.com/xp.css@0.2.6/dist/XP.css">
+<style>
+  :root{ --xp-blue:#245edb; --xp-green:#3b8f3b; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; font-family:Tahoma,"Segoe UI",sans-serif; font-size:13px; overflow:hidden; }
+  #canvas{ position:fixed; inset:0; width:100vw; height:100vh; z-index:-1; display:block; background:#000; }
+  body.playing #canvas{ z-index:9999; }
+
+body.playing [data-csjs-menu], body.playing [data-csjs-console]{ z-index:10003 !important; }
+#discov{ z-index:10004 !important; }
+  body.playing #desktop,body.playing #taskbar{ display:none; }
+
+  #login{ position:fixed; inset:0; z-index:100;
+    background:linear-gradient(180deg,#5a7edc 0%,#7aa0ea 45%,#b9c9f0 55%,#e8edf7 100%);
+    display:flex; flex-direction:column; }
+  #login .bar{ height:5px; background:linear-gradient(90deg,#ff9a3c,#ffd27f,#ff9a3c); }
+  #login .mid{ flex:1; display:flex; align-items:center; justify-content:center; gap:40px; flex-wrap:wrap; }
+  #login .brand{ color:#fff; text-shadow:0 1px 2px #0005; max-width:300px; }
+  #login .brand h1{ font-size:30px; margin:0 0 6px; font-weight:700; }
+  #login .brand p{ opacity:.9; }
+  .loginbox{ background:#ececec; border:1px solid #b0c4f0; border-radius:8px; box-shadow:0 8px 30px #0004;
+    width:340px; padding:18px 20px; }
+  .loginbox h2{ margin:0 0 12px; color:var(--xp-blue); font-size:18px; }
+  .field{ display:flex; flex-direction:column; gap:3px; margin-bottom:10px; }
+  .field label{ font-weight:bold; color:#333; }
+  .field input{ padding:6px 8px; border:1px solid #7f9db9; border-radius:3px; font-size:14px; }
+  .row-btns{ display:flex; gap:8px; justify-content:flex-end; margin-top:8px; }
+  .xpbtn{ padding:5px 16px; border:1px solid #003c74; border-radius:4px; cursor:pointer; font-size:13px;
+    background:linear-gradient(180deg,#fdfefe,#d6e5f5 48%,#c3d9f0 52%,#eaf2fb); }
+  .xpbtn:hover{ background:linear-gradient(180deg,#fff,#e4eefb 48%,#d2e4f6 52%,#f3f8fd); }
+  .xpbtn.primary{ font-weight:bold; }
+  .msg{ color:#c00; min-height:16px; margin-top:4px; font-size:12px; }
+  .hidden{ display:none !important; }
+
+  #desktop{ position:fixed; inset:0 0 34px 0; z-index:10;
+    background:#3a6ea5 url("/weapons/bliss.jpg") center center / cover no-repeat; }
+  .desk-icon{ position:absolute; width:76px; text-align:center; color:#fff; cursor:pointer;
+    text-shadow:0 1px 2px #000a; top:14px; left:14px; user-select:none; }
+  .desk-icon img{ width:44px; height:44px; display:block; margin:0 auto 3px; }
+  .desk-icon span{ font-size:12px; }
+
+  #taskbar{ position:fixed; left:0; right:0; bottom:0; height:34px; z-index:940;
+    background:linear-gradient(180deg,#3168d5,#245edb 9%,#245edb 85%,#1941a5);
+    display:flex; align-items:center; padding-right:6px; }
+  #start{ height:34px; padding:0 22px 0 12px; font-style:italic; font-weight:bold; font-size:16px; color:#fff;
+    border:none; cursor:pointer; display:flex; align-items:center; gap:6px;
+    background:linear-gradient(180deg,#5eac56,#3c8f36 50%,#2f7e2a 52%,#52a24a);
+    border-radius:0 12px 12px 0; text-shadow:0 1px 1px #0007; }
+  .tb-task{ height:26px; margin-left:6px; padding:0 12px; color:#fff; border:1px solid #1941a5; border-radius:3px;
+    background:linear-gradient(180deg,#4a8ae6,#2f6bd0); cursor:pointer; display:flex; align-items:center; gap:6px; }
+  .tb-task img{ width:16px; height:16px; }
+  #tb-spacer{ flex:1; }
+  #clock{ color:#fff; padding:0 12px; border-left:1px solid #5a8ae0; height:24px; display:flex; align-items:center; }
+
+  #startmenu{ position:fixed; left:0; bottom:34px; width:230px; z-index:950;
+    background:#fff; border:1px solid #0a246a; border-bottom:none; border-radius:8px 8px 0 0; overflow:hidden; box-shadow:0 -4px 16px #0005; }
+  #startmenu .hd{ background:linear-gradient(180deg,#2a6fd6,#1941a5); color:#fff; padding:8px 12px; font-weight:bold; }
+  #startmenu .it{ padding:8px 12px; cursor:pointer; display:flex; gap:8px; }
+  #startmenu .it:hover{ background:#2a6fd6; color:#fff; }
+
+  .sm-head{ display:flex; align-items:center; gap:10px; padding:10px 12px !important;
+    background:linear-gradient(180deg,#2a6fd6,#1941a5) !important; }
+  .sm-avatar{ width:34px; height:34px; border-radius:5px; background:#eaf2fb; border:2px solid #fff;
+    display:flex; align-items:center; justify-content:center; font-size:20px; box-shadow:0 1px 3px #0004; }
+  .sm-uname{ font-weight:bold; font-size:15px; }
+
+  .desk-icon .demoji{ font-size:40px; height:44px; line-height:44px; margin:0 auto 3px; filter:drop-shadow(0 1px 2px #0007); }
+
+  #systray{ display:flex; align-items:center; gap:7px; padding:0 10px; height:22px;
+    border-left:1px solid #5a8ae0; font-size:13px; }
+  #systray span{ cursor:default; filter:saturate(1.1); }
+
+  .rec-file{ text-align:center; padding:14px 10px 8px; }
+  .rec-file svg{ display:block; margin:0 auto 6px; }
+  .rec-name{ font-weight:bold; font-size:14px; color:#222; }
+  .rec-sub{ font-size:12px; color:#888; margin-top:2px; }
+
+  .win:not(.hidden){ animation:winfade .15s ease-out; }
+  @keyframes winfade{ from{ opacity:0 } to{ opacity:1 } }
+
+  #fsbtn{ position:fixed; top:10px; right:12px; z-index:100000; width:36px; height:32px;
+    border:1px solid #2a4b8d; border-radius:6px; cursor:pointer; font-size:17px; color:#fff;
+    background:linear-gradient(180deg,#5a8be0,#2f6bd0); box-shadow:0 2px 6px #0005; line-height:1; }
+  #fsbtn:hover{ background:linear-gradient(180deg,#6fa0f0,#3f7be0); }
+
+  #taskbar #fsbtn{ position:static; width:30px !important; min-width:0 !important; padding:0 !important; height:26px; font-size:15px; margin-right:6px; box-shadow:none; flex:none; }
+
+  #tb-wins{ display:flex; gap:0; min-width:0; overflow:hidden; }
+  #tb-wins .tb-task{ max-width:170px; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; display:block; line-height:24px; }
+  #tb-wins .tb-task.on{ background:linear-gradient(180deg,#1e4fb8,#1c47a6); box-shadow:inset 1px 1px 3px #0007; }
+  body.playing #fsbtn{ opacity:.55; }
+  body.playing #fsbtn:hover{ opacity:1; }
+  #toast{ position:fixed; top:16px; left:50%; transform:translateX(-50%); z-index:100001;
+    background:rgba(20,24,32,.95); color:#fff; padding:10px 16px; border-radius:9px; font-size:13px;
+    border:1px solid #ff7a1a; box-shadow:0 6px 20px #0008; display:none; max-width:80vw; text-align:center; }
+  #toast.on{ display:block; animation:winfade .2s; }
+
+  .win{ position:fixed; z-index:200; min-width:300px; }
+  .win > .title-bar{ cursor:move; user-select:none; -webkit-user-select:none; touch-action:none; }
+  .win > .title-bar .title-bar-controls button{ cursor:pointer; }
+  .win.maxed{ left:0 !important; top:0 !important; right:0 !important; transform:none !important; width:auto !important; max-width:none !important; height:calc(100vh - 34px); }
+  .win.maxed > .title-bar{ cursor:default; }
+  .win.maxed > .window-body{ overflow:auto; max-height:calc(100vh - 34px - 30px); }
+
+  #syswin{ top:10%; left:50%; transform:translateX(-50%); width:440px; max-width:94vw; }
+  #recyclewin{ top:16%; left:50%; transform:translateX(-50%); width:320px; }
+  .sys-tbl{ width:100%; border-collapse:collapse; font-size:12px; }
+  .sys-tbl td{ padding:4px 6px; border-bottom:1px solid #dde4ef; vertical-align:top; }
+  .sys-tbl td:first-child{ color:#345; font-weight:bold; width:42%; }
+  .sys-ok{ color:#1a7f37; font-weight:bold; } .sys-warn{ color:#b35900; font-weight:bold; } .sys-bad{ color:#c00; font-weight:bold; }
+  .win .window-body{ padding:12px; }
+  #cswin{ top:50%; left:50%; transform:translate(-50%,-50%); width:380px; }
+  #setwin{ top:12%; left:50%; transform:translateX(-50%); width:420px; }
+  #adminwin{ top:12%; left:50%; transform:translateX(-50%); width:460px; }
+  .prog-row{ margin:8px 0; }
+  progress{ width:100%; height:18px; }
+  .seg{ display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 12px; }
+  .seg .xpbtn.sel{ background:linear-gradient(180deg,#cfe3fb,#9cc2ef 50%,#89b4e8 52%,#cfe3fb); font-weight:bold; }
+  .cross-prev{ width:120px; height:120px; background:#2b2b2b; position:relative; border:1px solid #000; margin:6px auto; }
+  .ch-line{ position:absolute; background:#36ff36; }
+  table.ulist{ width:100%; border-collapse:collapse; }
+  table.ulist th,table.ulist td{ border:1px solid #c0c0c0; padding:3px 6px; text-align:left; font-size:12px; }
+  #admin-users .xpbtn{ padding:2px 8px; font-size:11px; margin:1px; }
+
+  .title-bar-controls{ display:flex; gap:3px; }
+  .title-bar-controls button{ width:20px; height:18px; min-width:20px; padding:0; border:1px solid #2a4b8d;
+    border-radius:3px; background:linear-gradient(180deg,#5a8be0,#2f6bd0); color:#fff; font-size:11px; line-height:1;
+    cursor:pointer; display:flex; align-items:center; justify-content:center; font-family:Tahoma,sans-serif; }
+  .title-bar-controls button:hover{ background:linear-gradient(180deg,#6fa0f0,#3f7be0); }
+  .title-bar-controls button[aria-label="Close"]{ background:linear-gradient(180deg,#e86b5a,#c0392b); border-color:#902010; }
+  .title-bar-controls button[aria-label="Close"]:hover{ background:linear-gradient(180deg,#f58070,#d0493b); }
+  .title-bar-controls button[aria-label="Close"]::after{ content:"\2715"; }
+  .title-bar-controls button[aria-label="Minimize"]::after{ content:"\2013"; }
+  .title-bar-controls button[aria-label="Maximize"]::after{ content:"\25A1"; }
+
+  #xhair{ position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:10000;
+    pointer-events:none; display:none; }
+  #xhair.locked{ display:block; }
+  .shape-prev{ width:120px; height:120px; background:#2b2b2b; border:1px solid #000; margin:6px auto;
+    display:flex; align-items:center; justify-content:center; }
+
+  #invwin{ top:9%; left:50%; transform:translateX(-50%); width:500px; }
+  .inv-grid{ display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:6px 0 14px; }
+  .inv-card{ border:1px solid #9bb3d6; border-radius:6px; background:#f3f6fb; cursor:pointer; padding:7px 5px; text-align:center; transition:.1s; }
+  .inv-card:hover{ background:#e6eefb; }
+  .inv-card img{ width:100%; height:78px; object-fit:contain; }
+  .inv-card span{ display:block; font-size:11px; margin-top:4px; color:#234; font-weight:bold; }
+  .inv-card.sel{ border:2px solid var(--xp-blue); background:#d6e5fb; box-shadow:0 0 0 1px #245edb inset; padding:6px 4px; }
+  .inv-card.sel::after{ content:"✓ selected"; display:block; font-size:10px; color:#245edb; font-weight:bold; }
+
+  #invwin{ width:560px; }
+  .loadout{ display:flex; gap:12px; margin:8px 0 12px; }
+  .lo-slot{ flex:1; border:1px solid #9bb3d6; border-radius:8px; overflow:hidden; cursor:pointer; background:#f3f6fb; transition:.12s; }
+  .lo-slot:hover{ box-shadow:0 4px 14px #245edb33; transform:translateY(-2px); }
+  .lo-side{ font-size:12px; font-weight:bold; padding:6px 10px; color:#fff; }
+  .lo-side.kn{ background:linear-gradient(90deg,#4a4f58,#23262b); }
+  .lo-side.t{ background:linear-gradient(90deg,#b5462f,#7a2d1e); } .lo-side.ct{ background:linear-gradient(90deg,#2a6fd6,#1941a5); }
+  .lo-card{ height:150px; display:flex; align-items:center; justify-content:center; background:linear-gradient(180deg,#eef2f8,#dbe4f0); }
+  .lo-card img{ max-width:94%; max-height:140px; object-fit:contain; }
+  .lo-card .lo-name{ position:absolute; bottom:28px; background:#000a; color:#fff; padding:2px 8px; border-radius:5px; font-size:12px; }
+  .lo-change{ text-align:center; font-size:12px; font-weight:bold; color:var(--xp-blue); padding:5px; background:#eaf2fb; }
+  .lo-slot{ position:relative; }
+  .lo-cap{ position:absolute; left:0; right:0; bottom:28px; text-align:center; }
+  .lo-cap span{ background:rgba(10,14,20,.8); color:#fff; padding:3px 10px; border-radius:6px; font-size:12px; font-weight:bold; }
+
+  #skingallery{ flex-direction:column; padding:26px 4vw; gap:16px; overflow:auto; }
+  .sg-head{ display:flex; align-items:center; justify-content:space-between; }
+  .sg-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:12px; }
+  .sg-card{ border:2px solid #2a3240; border-radius:10px; overflow:hidden; cursor:pointer; background:linear-gradient(170deg,#161b24,#0e1118); transition:.12s; }
+  .sg-card:hover{ transform:translateY(-4px); border-color:#4a90e2; box-shadow:0 10px 28px #4a90e233; }
+  .sg-card.sel{ border-color:#2ec56b; box-shadow:0 0 0 2px #2ec56b inset; }
+  .sg-ico{ height:120px; display:flex; align-items:center; justify-content:center; background:linear-gradient(180deg,#e9ecef,#d3d7dc); }
+  .sg-ico img{ max-width:92%; max-height:112px; object-fit:contain; }
+  .sg-name{ color:#fff; font-size:13px; font-weight:700; text-align:center; padding:8px 6px; }
+  .sg-card.sel .sg-name::after{ content:" ✓"; color:#2ec56b; }
+
+  #rankwin{ top:7%; left:50%; transform:translateX(-50%); width:640px; max-width:94vw; }
+
+  #xhwin{ top:5%; left:50%; transform:translateX(-50%); width:720px; max-width:96vw; }
+  .xh-wrap{ display:flex; gap:12px; flex-wrap:wrap; }
+  .xh-left{ flex:1 1 330px; min-width:280px; }
+  .xh-right{ flex:1 1 300px; min-width:260px; }
+
+  #xh-canvas, #ch-prev canvas{ position:static !important; inset:auto !important; z-index:auto !important; }
+  #xh-canvas{ width:100% !important; height:auto !important; aspect-ratio:16/10; display:block; border:1px solid #000; border-radius:3px; background:#3b3a33; cursor:crosshair; }
+  #ch-prev canvas{ width:70px !important; height:70px !important; display:block; }
+  .xh-bgs{ display:flex; gap:4px; margin:5px 0; flex-wrap:wrap; }
+  .xh-bgs button{ font-size:11px; padding:1px 7px; min-width:0; }
+  .xh-row{ display:grid; grid-template-columns:78px 1fr 44px; align-items:center; gap:6px; margin:3px 0; font-size:12px; }
+  .xh-row input[type=range]{ width:100%; }
+  .xh-row output{ text-align:right; font-family:monospace; }
+  .xh-checks{ display:flex; gap:12px; flex-wrap:wrap; font-size:12px; margin:6px 0; }
+  .xh-sw{ display:flex; gap:4px; flex-wrap:wrap; align-items:center; margin:4px 0; }
+  .xh-sw button{ width:22px; height:22px; min-width:0; padding:0; border:1px solid #444; border-radius:3px; cursor:pointer; }
+  .xh-sw button.sel{ outline:2px solid #245edb; outline-offset:1px; }
+  .xh-sw input[type=color]{ width:34px; height:24px; padding:0; border:1px solid #888; }
+  .xh-presets{ display:grid; grid-template-columns:repeat(3,1fr); gap:4px; margin:4px 0 8px; }
+  .xh-presets button{ font-size:11px; padding:3px 2px; min-width:0; }
+  .xh-mode{ display:flex; gap:4px; margin-bottom:6px; }
+  .xh-mode button{ flex:1; }
+  .xh-mode button.sel, .xh-csz button.sel{ background:#d6e5fb; border-color:#245edb; font-weight:bold; }
+  #xh-code{ width:100%; font-family:monospace; font-size:11px; box-sizing:border-box; }
+  #xh-msg{ font-size:11px; min-height:14px; margin:3px 0; }
+  .xh-adv.off{ opacity:.45; pointer-events:none; }
+  .rank-tbl{ width:100%; border-collapse:collapse; font-size:12px; }
+  .rank-tbl th,.rank-tbl td{ border:1px solid #c8d4e8; padding:4px 6px; text-align:center; }
+  .rank-tbl th{ background:#d6e5fb; color:#234; position:sticky; top:0; }
+  .rank-tbl td.nm{ text-align:left; font-weight:bold; }
+  .rank-tbl tr:nth-child(even){ background:#f3f7fd; }
+  .rank-tbl .medal{ font-weight:bold; }
+
+  .ov{ position:fixed; inset:0; z-index:10001; display:none; font-family:"Segoe UI",Tahoma,sans-serif;
+    background:rgba(8,10,14,.93); -webkit-backdrop-filter:blur(7px); backdrop-filter:blur(7px); }
+  .ov.on{ display:flex; }
+
+  #dmmenu{ flex-direction:column; padding:28px 40px; gap:14px; overflow:auto; }
+  #dmmenu .bm-grid{ grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); }
+  #dmmenu .bm-item{ padding:10px; text-align:center; cursor:pointer; color:#e8ebf0; background:#141922; }
+  #dmmenu .bm-item.sel{ border-color:#2ecc71; box-shadow:0 0 0 2px #2ecc71 inset; }
+  #dmmenu .bm-item img{ max-width:100%; height:64px; object-fit:contain; }
+  #dmmenu .dm-sec-t{ color:#9aa3b2; font-size:13px; letter-spacing:3px; margin-top:6px; }
+  #voteov{ position:fixed; right:18px; top:70px; z-index:10002; width:290px; display:none; font-family:"Segoe UI",Tahoma,sans-serif;
+    background:rgba(12,15,20,.94); border:1px solid #2f3a4c; border-radius:12px; padding:12px; color:#e8ebf0; box-shadow:0 10px 30px #000a; }
+  #voteov.on{ display:block; }
+  #voteov h3{ margin:0 0 4px; font-size:15px; letter-spacing:2px; } #voteov .vt{ font-size:12px; color:#9aa3b2; margin-bottom:8px; }
+  #voteov .vo{ display:flex; justify-content:space-between; padding:8px 10px; margin:4px 0; border-radius:8px; background:#1a212c; cursor:pointer; border:1px solid #273142; }
+  #voteov .vo:hover{ border-color:#4c8dff; } #voteov .vo.mine{ border-color:#2ecc71; background:#16301f; }
+  #voteov .vx{ text-align:right; font-size:11px; color:#7d8696; cursor:pointer; margin-top:6px; }
+  #ggboard{ position:fixed; left:12px; top:270px; z-index:10000; display:none; pointer-events:none; font:12px "Segoe UI",Tahoma,sans-serif;
+    background:rgba(0,0,0,.55); color:#fff; border-radius:8px; padding:8px 10px; min-width:170px; }
+  #ggboard.on{ display:block; } #ggboard b{ color:#ffd84a; }
+  #discov{ flex-direction:column; align-items:center; justify-content:center; gap:16px; color:#f2f4f8; text-align:center; }
+  #discov .dmsg{ font-size:18px; max-width:80vw; } #discov button{ padding:10px 22px; font-size:15px; }
+  .rank-badge{ font-size:11px; padding:2px 6px; border-radius:6px; color:#fff; white-space:nowrap; }
+  #rank-prof{ margin-top:10px; padding:10px; border:1px solid #9bb3d6; border-radius:8px; background:#f3f6fb; display:none; }
+  .rank-tbl tr.click{ cursor:pointer; } .rank-tbl tr.click:hover{ background:#e8f0ff; }
+  #teamsel{ flex-direction:column; align-items:center; justify-content:center; background:rgba(0,0,0,.25); }
+
+  .mc-frame{ width:min(980px,96vw); max-height:94vh; overflow:auto; background:rgba(44,40,32,.86); border:1px solid #6d6553;
+    border-radius:8px; box-shadow:0 20px 60px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.08); color:#e9e4d8;
+    font-family:"Segoe UI",Tahoma,Verdana,sans-serif; padding:10px 26px 14px; }
+  .mc-title{ text-align:center; font-size:21px; color:#f3efe6; margin:4px 0 12px; }
+  .mc-body{ display:flex; gap:40px; }
+  .mc-left{ width:330px; flex:none; }
+  .mc-tabs{ display:flex; gap:4px; margin-bottom:4px; }
+  .mc-tab{ flex:1; height:28px; border:1px solid #5d574a; border-bottom:none; border-radius:6px 6px 0 0; cursor:pointer;
+    background:linear-gradient(#4a453b,#36322a); color:#bdb6a6; font-size:14px; }
+  .mc-tab.on{ color:#fff; background:linear-gradient(#686253,#4d4839); }
+  .mc-tab-t.on{ box-shadow:inset 0 -3px 0 #c8473a; } .mc-tab-ct.on{ box-shadow:inset 0 -3px 0 #4c86d6; }
+  .mc-row{ display:flex; align-items:center; height:33px; border:1px solid #4e493e; margin-top:-1px; cursor:pointer;
+    background:linear-gradient(rgba(70,65,55,.75),rgba(52,48,40,.75)); color:#c9c3b4; font-size:15px; }
+  .mc-row:hover,.mc-row.hl{ background:linear-gradient(rgba(108,101,86,.85),rgba(80,75,63,.85)); color:#fff; }
+  .mc-row.eq{ color:#ffd27a; }
+  .mc-num{ width:24px; height:24px; margin:0 12px 0 5px; display:flex; align-items:center; justify-content:center;
+    background:linear-gradient(#77715f,#55503f); border:1px solid #8a836f; border-radius:3px; color:#fff; font-size:14px; }
+  .mc-pager{ display:flex; align-items:center; justify-content:space-between; margin-top:10px; padding:0 14px; }
+  .mc-btn{ height:27px; padding:0 14px; border:1px solid #6a6452; border-radius:4px; cursor:pointer; color:#f0ece2;
+    background:linear-gradient(#3c3830,#24221d); font-size:14px; }
+  .mc-btn:hover{ background:linear-gradient(#57513f,#37332a); }
+  .mc-btn:disabled{ opacity:.35; cursor:default; }
+  #mc-page{ color:#9a937f; font-size:12px; }
+  .mc-right{ flex:1; min-width:0; padding-top:30px; }
+  .mc-info{ display:flex; gap:26px; align-items:flex-start; }
+  .mc-pic{ width:300px; height:230px; flex:none; border:1px solid #1d1b17; outline:1px solid #6c6553; background:#15130f;
+    display:flex; align-items:center; justify-content:center; overflow:hidden; }
+  .mc-pic img{ width:100%; height:100%; object-fit:cover; }
+  .mc-stats{ flex:1; display:flex; flex-direction:column; gap:22px; padding-top:8px; }
+  .mc-stat{ display:grid; grid-template-columns:110px 1fr 30px; align-items:center; gap:10px; font-size:15px; color:#ddd6c6; }
+  .mc-bar{ height:15px; background:#1a1814; border:1px solid #57513f; }
+  .mc-bar i{ display:block; height:100%; background:linear-gradient(#ffc04a,#f09a12); }
+  .mc-stat b{ text-align:right; font-weight:400; color:#fff; }
+  .mc-name{ margin-top:16px; font-size:17px; color:#fff; }
+  .mc-desc{ margin-top:6px; font-size:14px; line-height:1.45; color:#ece7da; min-height:60px; }
+  .mc-hint{ margin-top:12px; text-align:center; color:#8d8674; font-size:12px; }
+  @media (max-width:820px){ .mc-body{ flex-direction:column; gap:10px; } .mc-left{ width:auto; } .mc-right{ padding-top:0; } .mc-pic{ width:220px; height:170px; } }
+  .ov-title{ color:#f2f4f8; font-size:25px; font-weight:800; letter-spacing:8px; text-shadow:0 2px 12px #000; }
+  .ov-title b{ color:#ff7a1a; }
+  .ts-cards{ display:flex; gap:28px; flex-wrap:wrap; justify-content:center; }
+  .ts-card{ width:262px; border-radius:14px; cursor:pointer; overflow:hidden; border:2px solid #2a3140;
+    background:linear-gradient(170deg,#1a1f28,#0f1319); transition:transform .15s,border-color .15s,box-shadow .15s; }
+  .ts-card:hover{ transform:translateY(-6px); }
+  .ts-t:hover{ border-color:#ff5a3c; box-shadow:0 18px 50px rgba(255,90,60,.28); }
+  .ts-ct:hover{ border-color:#3b82f6; box-shadow:0 18px 50px rgba(59,130,246,.28); }
+  .ts-imgwrap{ height:200px; display:flex; align-items:center; justify-content:center;
+    background:linear-gradient(180deg,#eef1f4,#d7dbe0); }
+  .ts-imgwrap img{ max-height:172px; max-width:86%; object-fit:contain; filter:drop-shadow(0 6px 14px rgba(0,0,0,.35)); }
+  .ts-foot{ padding:16px; text-align:center; }
+  .ts-name{ font-size:20px; font-weight:800; letter-spacing:2px; }
+  .ts-t .ts-name{ color:#ff7a4d; } .ts-ct .ts-name{ color:#6aa9ec; }
+  .ts-desc{ color:#808894; font-size:11px; letter-spacing:2px; margin-top:4px; }
+  .ts-auto{ padding:13px 36px; border-radius:10px; border:1px solid #39404e;
+    background:linear-gradient(180deg,#232a35,#171c24); color:#dfe3ea; cursor:pointer; font-size:14px; letter-spacing:3px; font-weight:600; }
+  .ts-auto:hover{ background:linear-gradient(180deg,#2d3542,#20262f); color:#fff; border-color:#4a90e2; }
+  .ov-hint{ color:#5a616c; font-size:12px; letter-spacing:1px; }
+
+  #buymenu{ flex-direction:column; padding:34px 5vw; gap:16px; overflow:auto; }
+  .bm-head{ display:flex; align-items:center; justify-content:space-between; }
+  .bm-cats{ display:flex; gap:9px; flex-wrap:wrap; }
+  .bm-cat{ padding:9px 17px; border-radius:9px; border:1px solid #2a3240; background:#141821; color:#aeb4bf;
+    cursor:pointer; font-size:13px; letter-spacing:1px; font-weight:600; transition:.12s; }
+  .bm-cat.sel{ background:linear-gradient(180deg,#ff8a2a,#ff6a10); border-color:#ff6a10; color:#fff; box-shadow:0 6px 18px rgba(255,106,16,.3); }
+  .bm-cat:hover:not(.sel){ background:#1d222d; color:#fff; }
+  .bm-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(188px,1fr)); gap:13px; }
+  .bm-item{ position:relative; border:1px solid #242b37; border-radius:12px; overflow:hidden;
+    background:linear-gradient(170deg,#161b24,#0e1118); cursor:pointer; transition:transform .12s,border-color .12s,box-shadow .12s; }
+  .bm-item:hover{ transform:translateY(-4px); border-color:#ff7a1a; box-shadow:0 12px 32px rgba(255,122,26,.22); }
+  .bm-num{ position:absolute; top:8px; left:8px; z-index:2; width:24px; height:24px; border-radius:7px;
+    background:rgba(255,122,26,.95); color:#0a0d12; font-weight:800; font-size:13px;
+    display:flex; align-items:center; justify-content:center; box-shadow:0 2px 8px rgba(0,0,0,.45); }
+  .bm-item.cat{ display:flex; align-items:center; gap:15px; padding:22px 20px; }
+  .bm-item.cat .bm-num{ position:static; width:36px; height:36px; font-size:17px; border-radius:10px; }
+  .bm-catname{ color:#fff; font-size:16px; font-weight:700; letter-spacing:.4px; }
+  .bm-back{ display:inline-flex; align-items:center; gap:7px; padding:8px 15px; border-radius:9px;
+    border:1px solid #2a3240; background:#141821; color:#cfd4dc; cursor:pointer; font-size:13px; font-weight:600; }
+  .bm-back:hover{ background:#1d222d; color:#fff; border-color:#ff7a1a; }
+  .bm-crumb{ color:#808894; font-size:13px; letter-spacing:1px; margin-left:12px; }
+  .bm-crumb b{ color:#ff9a4d; }
+  .bm-ico{ height:92px; display:flex; align-items:center; justify-content:center; background:linear-gradient(180deg,#e9ecef,#d3d7dc); }
+  .bm-ico img{ max-height:72px; max-width:88%; object-fit:contain; filter:drop-shadow(0 3px 7px rgba(0,0,0,.3)); }
+  .bm-body{ padding:11px 13px; }
+  .bm-wn{ color:#fff; font-size:14px; font-weight:700; }
+  .bm-rr{ display:flex; justify-content:space-between; align-items:center; margin-top:5px; }
+  .bm-wp{ color:#4ade80; font-size:13px; font-weight:700; }
+  .bm-wk{ color:#5a616c; font-size:10px; letter-spacing:.5px; }
+  .bm-close{ padding:9px 18px; border-radius:9px; border:1px solid #3a4150; background:#1b2029; color:#dfe3ea; cursor:pointer; font-weight:600; }
+  .bm-close:hover{ background:#262d38; color:#fff; }
+
+  #adminmenu{ flex-direction:column; padding:34px 5vw; gap:16px; overflow:auto; }
+  .am-head{ display:flex; align-items:center; justify-content:space-between; }
+  .am-body{ display:flex; flex-direction:column; gap:22px; max-width:880px; width:100%; margin:0 auto; }
+  .am-sectitle{ color:#ff9a4d; font-size:13px; font-weight:800; letter-spacing:2px; margin-bottom:10px; text-transform:uppercase; }
+  .am-players{ display:flex; flex-direction:column; gap:8px; }
+  .am-prow{ display:flex; flex-direction:column; gap:8px; background:linear-gradient(170deg,#161b24,#0e1118); border:1px solid #242b37; border-radius:10px; padding:10px 13px; }
+  .am-phead{ display:flex; align-items:center; gap:10px; }
+  .am-pbtns{ display:flex; flex-wrap:wrap; gap:6px; }
+  .am-pteam{ font-size:11px; font-weight:700; padding:3px 9px; border-radius:6px; min-width:38px; text-align:center; }
+  .am-pteam.T{ background:#5a2a1e; color:#ff9a6a; } .am-pteam.CT{ background:#1e3a5a; color:#6aa9ec; } .am-pteam.SPEC{ background:#2a2f38; color:#9aa3af; }
+  .am-pname{ font-weight:700; color:#fff; flex:1; }
+  .am-btn{ padding:6px 11px; border-radius:7px; border:1px solid #3a4150; background:#1b2029; color:#dfe3ea; cursor:pointer; font-size:12px; font-weight:600; }
+  .am-btn:hover{ background:#262d38; color:#fff; }
+  .am-btn.k{ border-color:#7a2d22; } .am-btn.k:hover{ background:#c0392b; border-color:#c0392b; }
+  .am-maps{ display:flex; flex-wrap:wrap; gap:8px; }
+  .am-map{ padding:8px 14px; border-radius:8px; border:1px solid #2a3240; background:#141821; color:#cfd4dc; cursor:pointer; font-size:13px; font-weight:600; transition:.12s; }
+  .am-map:hover{ background:#2563eb; border-color:#2563eb; color:#fff; }
+  .am-map.on{ background:linear-gradient(180deg,#2ec56b,#16a34a); border-color:#16a34a; color:#06240f; box-shadow:0 4px 14px rgba(34,197,94,.3); }
+  .am-map.on::after{ content:"  ✓ ON"; font-size:10px; opacity:.85; }
+  .am-bots{ display:flex; flex-direction:column; gap:8px; }
+  .am-brow{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; background:linear-gradient(170deg,#161b24,#0e1118); border:1px solid #242b37; border-radius:10px; padding:9px 12px; }
+  .am-brow .lbl{ min-width:150px; font-weight:700; color:#fff; }
+  .am-brow .cnt{ min-width:70px; color:#cfd4dc; font-size:12px; }
+  .am-btn.sel{ background:#2563eb; border-color:#2563eb; color:#fff; }
+  .am-btn[disabled]{ opacity:.35; cursor:not-allowed; }
+  .am-ptag{ font-size:10px; font-weight:800; padding:2px 6px; border-radius:5px; background:#3c4658; color:#c8d4ea; margin-left:6px; }
+  .am-map.on:hover{ background:linear-gradient(180deg,#37d47a,#1cb257); color:#04200c; }
+</style>
+<script src="/config.js"></script>
+<style>body.nomods .mod-only{display:none!important}</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<button id="fsbtn" title="Fullscreen">⛶</button>
+<div id="toast"></div>
+
+<div class="ov" id="teamsel">
+  <div class="mc-frame">
+    <div class="mc-title">Select Class</div>
+    <div class="mc-body">
+      <div class="mc-left">
+        <div class="mc-tabs">
+          <button class="mc-tab mc-tab-t" data-tab="t">Terrorist</button>
+          <button class="mc-tab mc-tab-ct" data-tab="ct">Counter-Terrorist</button>
+        </div>
+        <div class="mc-list" id="mc-list"></div>
+        <div class="mc-pager">
+          <button class="mc-btn" id="mc-prev">(-) &lt; Prev</button>
+          <span id="mc-page"></span>
+          <button class="mc-btn" id="mc-next">Next (+) &gt;</button>
+        </div>
+      </div>
+      <div class="mc-right">
+        <div class="mc-info">
+          <div class="mc-pic"><img id="mc-img" alt=""></div>
+          <div class="mc-stats" id="mc-stats"></div>
+        </div>
+        <div class="mc-name" id="mc-name"></div>
+        <div class="mc-desc" id="mc-desc"></div>
+      </div>
+    </div>
+    <div class="mc-hint">1-9 select · 0 auto · − / + page · ← / → team · Esc close</div>
+  </div>
+</div>
+
+<div class="ov" id="dmmenu">
+  <div class="bm-head">
+    <div class="ov-title" style="letter-spacing:5px">DEATHMATCH — PICK YOUR WEAPONS</div>
+    <button class="bm-close" id="dm-close">Close (Esc)</button>
+  </div>
+  <div class="dm-sec-t">PRIMARY WEAPON</div><div class="bm-grid" id="dm-prim"></div>
+  <div class="dm-sec-t">PISTOL</div><div class="bm-grid" id="dm-sec"></div>
+  <div class="ov-hint">choice is saved · given on every spawn · press B to reopen</div>
+</div>
+<div id="voteov"><h3>🗳 MAP VOTE</h3><div class="vt" id="vote-t"></div><div id="vote-opts"></div><div class="vx" id="vote-hide">hide ✕</div></div>
+<div id="ggboard"></div>
+<div class="ov" id="discov"><div style="font-size:42px">⚠️</div><div class="dmsg" id="disc-msg"></div><button class="xpbtn primary" onclick="location.reload()">Reload Page</button></div>
+
+<div class="ov" id="buymenu">
+  <div class="bm-head">
+    <div class="ov-title" id="bm-title" style="letter-spacing:5px">BUY</div>
+    <button class="bm-close" id="bm-close">Close (Esc)</button>
+  </div>
+  <div class="bm-cats" id="bm-cats"></div>
+  <div class="bm-grid" id="bm-grid"></div>
+  <div class="ov-hint">choose with number keys (e.g. <b style="color:#ff9a4d">4&nbsp;2</b> = primary weapon, <b style="color:#ff9a4d">8&nbsp;2</b> = armor+helmet) · 0 back · B/Esc close</div>
+</div>
+
+<div class="ov" id="adminmenu">
+  <div class="am-head">
+    <div class="ov-title" style="letter-spacing:5px">🛡 ADMIN</div>
+    <button class="bm-close" id="am-close">Close (Esc)</button>
+  </div>
+  <div class="am-body">
+    <div class="am-sec">
+      <div class="am-sectitle">Announcement (on screen, everyone)</div>
+      <div class="am-maps"><div class="am-map" id="am-saybtn">📢 Send Announcement</div></div>
+    </div>
+    <div class="am-sec">
+      <div class="am-sectitle">Players</div>
+      <div id="am-players" class="am-players">Loading…</div>
+    </div>
+    <div class="am-sec">
+      <div class="am-sectitle">Change Map</div>
+      <div id="am-maps" class="am-maps"></div>
+    </div>
+    <div class="am-sec mod-only">
+      <div class="am-sectitle">🏄 Surf GunGame (opening a surf map switches the mode automatically)</div>
+      <div id="am-surf" class="am-maps"></div>
+    </div>
+    <div class="am-sec mod-only">
+      <div class="am-sectitle">💀 Deathrun (1 T trapper, knives only, no FF, no player collision)</div>
+      <div id="am-dr" class="am-maps"></div>
+    </div>
+    <div class="am-sec mod-only">
+      <div class="am-sectitle">⚔️ Team Deathmatch (instant respawn, B = weapon menu)</div>
+      <div id="am-tdm" class="am-maps"></div>
+    </div>
+    <div class="am-sec mod-only">
+      <div class="am-sectitle">Game Mode / Map Vote</div>
+      <div id="am-modes" class="am-maps"></div>
+    </div>
+    <div class="am-sec mod-only">
+      <div class="am-sectitle">🤖 Bots</div>
+      <div id="am-bots" class="am-bots">Loading…</div>
+    </div>
+    <div class="am-sec">
+      <div class="am-sectitle">Server / Fun</div>
+      <div id="am-globals" class="am-maps"></div>
+    </div>
+  </div>
+  <div class="ov-hint">admin menu · <b style="color:#ff9a4d">P</b> on/off · <b style="color:#ff9a4d">N</b> noclip (fly through walls)</div>
+</div>
+
+<div id="login">
+  <div class="bar"></div>
+  <div class="mid">
+    <div class="brand">
+      <h1>Counter-Strike 1.6</h1>
+      <p>Log in with your account or create a new one to start.</p>
+      <p style="font-size:11px;opacity:.8">Based on <a href="https://github.com/lklacar/csjs-core" target="_blank" rel="noopener">CSJS</a> by LK · <a href="https://github.com/duNa-isTaken/f1cs-cs16-web" target="_blank" rel="noopener">Source code</a></p>
+    </div>
+
+    <div class="loginbox" id="loginbox">
+      <h2>Log In</h2>
+      <div class="field"><label>Username</label><input id="li-user" autocomplete="username" autofocus></div>
+      <div class="field"><label>Password</label><input id="li-pass" type="password" autocomplete="current-password"></div>
+      <div class="msg" id="li-msg"></div>
+      <div class="row-btns">
+        <button class="xpbtn" id="to-register">Register</button>
+        <button class="xpbtn primary" id="do-login">Log In</button>
+      </div>
+    </div>
+
+    <div class="loginbox hidden" id="pwbox">
+      <h2>Set a New Password</h2>
+      <p style="margin:0 0 8px;font-size:12px;color:#555">This password <b>was a one-time password</b>. Choose a new password to continue (at least 6 characters).</p>
+      <div class="field"><label>New password</label><input id="pw-new" type="password" autocomplete="new-password"></div>
+      <div class="field"><label>New password (again)</label><input id="pw-new2" type="password" autocomplete="new-password"></div>
+      <div class="msg" id="pw-msg"></div>
+      <div class="row-btns">
+        <button class="xpbtn" id="pw-cancel">Log Out</button>
+        <button class="xpbtn primary" id="do-pwchange">Save and Enter</button>
+      </div>
+    </div>
+
+    <div class="loginbox hidden" id="regbox">
+      <h2>New Account</h2>
+      <div class="field"><label>Username</label><input id="rg-user" autocomplete="username"></div>
+      <div class="field"><label>Password</label><input id="rg-pass" type="password" autocomplete="new-password"></div>
+      <div class="field"><label>Password (again)</label><input id="rg-pass2" type="password" autocomplete="new-password"></div>
+      <div class="msg" id="rg-msg"></div>
+      <div class="row-btns">
+        <button class="xpbtn" id="to-login">Back</button>
+        <button class="xpbtn primary" id="do-register">Create</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="desktop" class="hidden">
+  <div class="desk-icon" id="desk-mycomputer" style="top:14px;left:14px"><div class="demoji">🖥️</div><span>My Computer</span></div>
+  <div class="desk-icon" id="desk-recycle" style="top:120px;left:14px"><div class="demoji">🗑️</div><span>Recycle Bin</span></div>
+  <div class="desk-icon" id="desk-cs" style="top:14px;left:112px">
+    <img src="/apple-touch-icon.png" alt="CS"><span>Counter-Strike 1.6</span>
+  </div>
+  <div class="desk-icon mod-only" id="desk-inv" style="top:120px;left:112px">
+    <img src="/weapons/t1.png" alt="Inventory"><span>Inventory</span>
+  </div>
+  <div class="desk-icon mod-only" id="desk-rank" style="top:226px;left:112px">
+    <img src="/weapons/awp.png" alt="CS-Rank"><span>CS-Rank</span>
+  </div>
+  <div class="desk-icon" id="desk-xh" style="top:332px;left:112px">
+    <img alt="Crosshair" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Ccircle cx='22' cy='22' r='19' fill='%23123' stroke='%23fff' stroke-width='2'/%3E%3Cg stroke='%23000' stroke-width='6'%3E%3Cpath d='M22 6v10M22 28v10M6 22h10M28 22h10'/%3E%3C/g%3E%3Cg stroke='%2336ff36' stroke-width='3'%3E%3Cpath d='M22 7v9M22 28v9M7 22h9M28 22h9'/%3E%3C/g%3E%3Ccircle cx='22' cy='22' r='2' fill='%2336ff36'/%3E%3C/svg%3E"><span>Crosshair Studio</span>
+  </div>
+</div>
+
+<div id="taskbar" class="hidden">
+  <button id="start"><svg width="22" height="22" viewBox="0 0 22 22" style="flex:none;filter:drop-shadow(0 1px 1px #0006)">
+    <path d="M2.5 4.6 L10 3.2 L10 10.4 L2.5 10.9 Z" fill="#f65314"/>
+    <path d="M10.9 3.0 L19.6 1.6 L19.6 10.3 L10.9 10.4 Z" fill="#7cbb00"/>
+    <path d="M2.5 11.9 L10 11.4 L10 18.6 L2.5 20.0 Z" fill="#00a1f1"/>
+    <path d="M10.9 11.4 L19.6 11.3 L19.6 19.8 L10.9 20.8 Z" fill="#ffbb00"/>
+  </svg>start</button>
+  <button class="tb-task" id="tb-cs"><img src="/apple-touch-icon.png">Counter-Strike 1.6</button>
+  <button class="tb-task hidden" id="tb-admin">🛡 Admin Panel</button>
+  <div id="tb-wins"></div>
+  <div id="tb-spacer"></div>
+  <div id="systray"><span title="Sound">🔊</span><span title="Network">📶</span><span title="Security">🛡️</span></div>
+  <div id="clock">--:--</div>
+</div>
+
+<div id="startmenu" class="hidden">
+  <div class="hd sm-head"><div class="sm-avatar">😎</div><div class="sm-uname" id="sm-user">User</div></div>
+  <div class="it" id="sm-cs">🎮 Counter-Strike 1.6</div>
+  <div class="it mod-only" id="sm-inv">🎒 Inventory (Looks)</div>
+  <div class="it mod-only" id="sm-rank">🏆 CS-Rank (Stats)</div>
+  <div class="it" id="sm-xh">🎯 Crosshair Studio</div>
+  <div class="it" id="sm-settings">⚙ Settings</div>
+  <div class="it hidden" id="sm-admin">🛡 Admin Panel</div>
+  <div class="it" id="sm-logout">⏻ Log Off</div>
+</div>
+
+<div class="win window hidden" id="cswin">
+  <div class="title-bar">
+    <div class="title-bar-text">Counter-Strike 1.6</div>
+    <div class="title-bar-controls">
+      <button aria-label="Minimize" id="cs-min"></button>
+      <button aria-label="Maximize"></button>
+      <button aria-label="Close" id="cs-close"></button>
+    </div>
+  </div>
+  <div class="window-body">
+    <img src="/cs16-banner.jpg" alt="" style="width:100%;border-radius:3px;margin-bottom:8px" onerror="this.remove()">
+    <div class="prog-row"><progress id="progress-bar" value="0" max="100"></progress></div>
+    <div id="loading-status">Preparing...</div>
+
+    <input id="player-name-input" type="text" class="hidden">
+    <hr>
+    <div class="row-btns">
+      <button class="xpbtn" id="open-settings">⚙ Settings</button>
+      <button class="xpbtn primary" id="play-button" disabled>Play</button>
+    </div>
+  </div>
+</div>
+
+<div class="win window hidden" id="setwin">
+  <div class="title-bar"><div class="title-bar-text">Settings</div>
+    <div class="title-bar-controls">
+      <button aria-label="Minimize" id="set-min"></button>
+      <button aria-label="Maximize"></button>
+      <button aria-label="Close" id="set-close"></button>
+    </div></div>
+  <div class="window-body">
+    <p><b>Crosshair</b></p>
+    <div style="display:flex;align-items:center;gap:10px">
+      <div class="shape-prev" id="ch-prev" style="width:70px;height:70px;margin:0"></div>
+      <button class="xpbtn" id="open-xh">🎯 Open Crosshair Studio</button>
+    </div>
+    <hr>
+    <p><b>Text / HUD size</b> <small style="color:#777">(all in-game text)</small></p>
+    <div class="seg" id="hud-scale">
+      <button class="xpbtn" data-h="1">Small</button>
+      <button class="xpbtn" data-h="2">Medium</button>
+      <button class="xpbtn" data-h="3">Large</button>
+      <button class="xpbtn" data-h="4">Very Large</button>
+    </div>
+    <hr>
+    <p><b>Display</b> <small style="color:#777">(applies instantly, Save stores it in your account)</small></p>
+    <div class="seg" id="gfx-preset">
+      <button class="xpbtn" data-p="low">Low</button>
+      <button class="xpbtn" data-p="mid">Medium</button>
+      <button class="xpbtn" data-p="high">High</button>
+      <button class="xpbtn" data-p="ultra">Ultra</button>
+    </div>
+    <div id="gfx-box" style="display:grid;grid-template-columns:auto 1fr;gap:5px 10px;align-items:center;margin-top:8px;max-width:420px">
+      <label for="gfx-fps">FPS limit</label>
+      <select id="gfx-fps"><option value="60">60</option><option value="100">100 (classic)</option><option value="144">144</option><option value="240">240</option></select>
+      <label for="gfx-tex">Texture filter</label>
+      <select id="gfx-tex"><option value="retro">Retro (pixelated)</option><option value="1">Normal</option><option value="4">Sharp 4x</option><option value="8">Sharp 8x</option><option value="16">Sharp 16x</option></select>
+      <label for="gfx-decals">Bullet impacts</label>
+      <select id="gfx-decals"><option value="256">Few</option><option value="1024">Normal</option><option value="4096">Many</option></select>
+      <label for="gfx-bright">Brightness</label>
+      <input id="gfx-bright" type="range" min="0" max="2" step="0.1">
+      <label for="gfx-gamma">Gamma</label>
+      <input id="gfx-gamma" type="range" min="1.8" max="3.2" step="0.1">
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px">
+      <label><input type="checkbox" id="gfx-dyn"> Dynamic light</label>
+      <label><input type="checkbox" id="gfx-detail"> Detail textures</label>
+      <label><input type="checkbox" id="gfx-shadow"> Shadows</label>
+      <label><input type="checkbox" id="gfx-showfps"> Show FPS</label>
+    </div>
+    <div class="mod-only"><p style="margin:8px 0 2px"><b>MetaUI (mod pack HUD)</b></p>
+    <div style="display:flex;flex-wrap:wrap;gap:4px 14px">
+      <label><input type="checkbox" id="gfx-hit"> Hit marker</label>
+      <label><input type="checkbox" id="gfx-dmg"> Damage numbers</label>
+      <label><input type="checkbox" id="gfx-kc"> Killcam</label>
+      <label><input type="checkbox" id="gfx-hands"> Character arms</label>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+      <label for="gfx-ann">Voice announcer (Double Kill etc.)</label>
+      <select id="gfx-ann"><option value="1">Female announcer (CSO)</option><option value="2">Classic (Quake)</option><option value="0">Off</option></select>
+    </div></div>
+    <hr>
+    <p><b>Mouse Sensitivity (sens)</b> <small style="color:#777">(0.1–20, type a value)</small></p>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input id="sens-val" type="number" min="0.1" max="20" step="0.1"
+        style="width:100px;padding:5px 8px;border:1px solid #7f9db9;border-radius:3px;font-size:14px">
+      <button class="xpbtn" id="sens-apply">Apply</button>
+      <small id="sens-msg" style="color:#060"></small>
+    </div>
+    <hr>
+    <p><b>Change Password</b></p>
+    <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 8px;align-items:center;max-width:340px">
+      <label>Current password</label><input id="cp-old" type="password" autocomplete="current-password">
+      <label>New password</label><input id="cp-new" type="password" autocomplete="new-password">
+      <label>New (again)</label><input id="cp-new2" type="password" autocomplete="new-password">
+    </div>
+    <div style="margin-top:6px"><button class="xpbtn" id="cp-do">Change Password</button> <small id="cp-msg"></small></div>
+    <hr>
+    <p><b>Spray</b> — upload PNG/JPG (&lt;512KB) <small style="color:#b35900">· only you see it (server stability)</small></p>
+    <input type="file" id="spray-file" accept="image/png,image/jpeg">
+    <div id="spray-prev" style="margin-top:8px"></div>
+    <hr>
+    <div class="msg" id="set-msg" style="color:#060"></div>
+    <div class="row-btns">
+      <button class="xpbtn" id="set-back">← Back</button>
+      <button class="xpbtn primary" id="set-save">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="win window hidden" id="adminwin">
+  <div class="title-bar"><div class="title-bar-text">🛡 Admin Panel</div>
+    <div class="title-bar-controls">
+      <button aria-label="Minimize" id="admin-min"></button>
+      <button aria-label="Maximize"></button>
+      <button aria-label="Close" id="admin-close"></button>
+    </div></div>
+  <div class="window-body">
+    <p>Admin: <b id="admin-me"></b></p>
+    <p><b>Registered users</b></p>
+    <div id="admin-users">...</div>
+    <hr>
+    <p style="color:#777">In-game admin commands (kick/ban/map) appear here when the mod pack is enabled.</p>
+  </div>
+</div>
+
+<div class="win window hidden" id="invwin">
+  <div class="title-bar"><div class="title-bar-text">🎒 Inventory — Looks</div>
+    <div class="title-bar-controls">
+      <button aria-label="Minimize" id="inv-min"></button>
+      <button aria-label="Maximize"></button>
+      <button aria-label="Close" id="inv-close"></button>
+    </div></div>
+  <div class="window-body">
+    <p style="margin-top:0">Your selected look. Click a card to change it. It is applied when you join.</p>
+    <div class="loadout">
+      <div class="lo-slot" id="lo-t"><div class="lo-side t">🔴 TERRORIST</div><div class="lo-card" id="lo-t-card"></div><div class="lo-change">Change ▸</div></div>
+      <div class="lo-slot" id="lo-ct"><div class="lo-side ct">🔵 COUNTER-TERRORIST</div><div class="lo-card" id="lo-ct-card"></div><div class="lo-change">Change ▸</div></div>
+      <div class="lo-slot" id="lo-knife"><div class="lo-side kn">🔪 KNIFE</div><div class="lo-card" id="lo-knife-card"></div><div class="lo-change">Change ▸</div></div>
+    </div>
+    <div class="msg" id="inv-msg" style="color:#060"></div>
+    <div class="row-btns"><button class="xpbtn" id="inv-back">← Back</button></div>
+  </div>
+</div>
+
+<div class="ov" id="skingallery">
+  <div class="sg-head">
+    <div class="ov-title" id="sg-title" style="letter-spacing:4px">CHOOSE LOOK</div>
+    <button class="bm-close" id="sg-close">Close (Esc)</button>
+  </div>
+  <div class="sg-grid" id="sg-grid"></div>
+</div>
+
+<div class="win window hidden" id="rankwin">
+  <div class="title-bar"><div class="title-bar-text">🏆 CS-Rank — Player Stats</div>
+    <div class="title-bar-controls">
+      <button aria-label="Minimize" id="rank-min"></button>
+      <button aria-label="Maximize"></button>
+      <button aria-label="Close" id="rank-close"></button>
+    </div></div>
+  <div class="window-body">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <b>Ranking (most kills)</b>
+      <button class="xpbtn" id="rank-refresh">🔄 Refresh</button>
+    </div>
+    <div id="rank-body" style="max-height:60vh;overflow:auto">Loading…</div>
+    <p style="color:#888;font-size:11px;margin-bottom:0">Stats build up as you play (kills/deaths, headshots, hits, damage).</p>
+  </div>
+</div>
+
+<div class="win window hidden" id="xhwin">
+  <div class="title-bar"><div class="title-bar-text">🎯 Crosshair Studio</div>
+    <div class="title-bar-controls">
+      <button aria-label="Minimize" id="xh-min"></button>
+      <button aria-label="Maximize"></button>
+      <button aria-label="Close" id="xh-close"></button>
+    </div></div>
+  <div class="window-body">
+    <div class="xh-wrap">
+      <div class="xh-left">
+        <canvas id="xh-canvas" width="640" height="400"></canvas>
+        <div class="xh-bgs" id="xh-bgs">
+          <span style="font-size:11px;align-self:center">Background:</span>
+          <button class="xpbtn" data-bg="dust">Dust</button>
+          <button class="xpbtn" data-bg="sky">Sky</button>
+          <button class="xpbtn" data-bg="dark">Dark</button>
+          <button class="xpbtn" data-bg="snow">Snow</button>
+          <label style="font-size:11px;margin-left:auto"><input type="checkbox" id="xh-demo"> Fire/run demo</label>
+        </div>
+        <p style="font-size:11px;color:#666;margin:2px 0">The preview is at real 1080p size. Saving applies it in game instantly.</p>
+        <p style="margin:8px 0 2px"><b>CS2 / CS:GO crosshair code</b></p>
+        <input type="text" id="xh-code" placeholder="CSGO-xxxxx-xxxxx-xxxxx-xxxxx-xxxxx or CS…" spellcheck="false">
+        <div style="display:flex;gap:4px;margin-top:4px">
+          <button class="xpbtn" id="xh-import">📥 Apply code</button>
+        </div>
+        <div id="xh-msg"></div>
+        <p style="font-size:11px;color:#666;margin:0">Tip: copy your favourite pro's code from a crosshair site and paste it here.</p>
+      </div>
+      <div class="xh-right">
+        <div class="xh-mode" id="xh-mode">
+          <button class="xpbtn" data-m="classic">Classic 1.6</button>
+          <button class="xpbtn" data-m="adv">Advanced (CS2)</button>
+        </div>
+        <p style="margin:4px 0 2px"><b>Presets</b></p>
+        <div class="xh-presets" id="xh-presets"></div>
+        <p style="margin:4px 0 2px"><b>Colour</b></p>
+        <div class="xh-sw" id="xh-sw"></div>
+        <div id="xh-classic-box">
+          <p style="margin:6px 0 2px"><b>Size</b></p>
+          <div class="seg xh-csz" id="xh-csz">
+            <button class="xpbtn" data-s="small">Small</button>
+            <button class="xpbtn" data-s="medium">Medium</button>
+            <button class="xpbtn" data-s="large">Large</button>
+          </div>
+          <p style="font-size:11px;color:#666">Classic mode uses the original CS 1.6 crosshair that opens per weapon.</p>
+        </div>
+        <div class="xh-adv" id="xh-adv">
+          <div class="xh-row"><span>Opacity</span><input type="range" id="xh-alpha" min="40" max="255" step="1"><output id="xh-alpha-o"></output></div>
+          <div class="xh-row"><span>Length</span><input type="range" id="xh-size" min="0" max="12" step="0.5"><output id="xh-size-o"></output></div>
+          <div class="xh-row"><span>Thickness</span><input type="range" id="xh-thick" min="0" max="4" step="0.25"><output id="xh-thick-o"></output></div>
+          <div class="xh-row"><span>Space</span><input type="range" id="xh-gap" min="-4" max="10" step="0.5"><output id="xh-gap-o"></output></div>
+          <div class="xh-checks">
+            <label><input type="checkbox" id="xh-dot"> Center dot</label>
+            <label><input type="checkbox" id="xh-t"> T shape</label>
+            <label><input type="checkbox" id="xh-dyn"> Dynamic (opens when running/firing)</label>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;margin-top:8px">
+          <button class="xpbtn" id="xh-save" style="font-weight:bold">💾 Save and apply</button>
+          <button class="xpbtn" id="xh-reset">Reset</button>
+          <span id="xh-save-msg" style="font-size:12px"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="win window hidden" id="recyclewin">
+  <div class="title-bar"><div class="title-bar-text">🗑️ Recycle Bin</div>
+    <div class="title-bar-controls">
+      <button aria-label="Minimize" id="rec-min"></button>
+      <button aria-label="Maximize"></button>
+      <button aria-label="Close" id="rec-close"></button>
+    </div></div>
+  <div class="window-body">
+    <div class="rec-file">
+      <svg viewBox="0 0 220 180" width="92" height="76" aria-label="Valorant">
+        <polygon fill="#FF4655" points="8,20 72,20 128,150 128,172 92,172"/>
+        <polygon fill="#FF4655" points="212,20 212,74 136,172 112,172 176,56 128,56"/>
+      </svg>
+      <div class="rec-name">VALORANT.exe</div>
+      <div class="rec-sub">deleted 🚮 · it belongs here 😎</div>
+    </div>
+    <p style="color:#777;font-size:11px;text-align:center;margin-bottom:0">Recycle Bin · 1 item</p>
+  </div>
+</div>
+
+<div class="win window hidden" id="syswin">
+  <div class="title-bar"><div class="title-bar-text">🖥️ My Computer — System Info</div>
+    <div class="title-bar-controls">
+      <button aria-label="Minimize" id="sys-min"></button>
+      <button aria-label="Maximize"></button>
+      <button aria-label="Close" id="sys-close"></button>
+    </div></div>
+  <div class="window-body">
+    <table class="sys-tbl" id="sys-tbl"></table>
+    <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">
+      <button class="xpbtn" id="sys-refresh">🔄 Refresh</button>
+      <button class="xpbtn" id="sys-clear">🧹 Clear game cache</button>
+    </div>
+    <p id="sys-msg" style="font-size:11px;color:#666;margin:6px 0 0">If the game files are cached, Play starts without downloading (faster, lighter on the server).</p>
+  </div>
+</div>
+
+<script>
+const CFG = Object.assign({ mods:false, title:"Counter-Strike 1.6", maps:null }, window.F1CS_CONFIG||{});
+const MODS = !!CFG.mods;
+if(!MODS) document.body.classList.add("nomods");
+try{ Object.defineProperty(window,"devicePixelRatio",{configurable:true,get:function(){return 1;}}); }catch(_){}
+const AUTH = location.origin;
+let STATE = { token:null, username:null, is_admin:false, settings:{}, gameLoaded:false };
+
+(function(){
+  const ol=console.log.bind(console); let kickNext=false;
+  console.log=function(...a){
+    try{
+      const t=a.map(String).join(" ");
+      const L=t.replace(/^\s*(\[\d\d:\d\d:\d\d\]\s*)?/,"");
+      if(/too old|delta frame/i.test(t)) window.__szDelta=(window.__szDelta||0)+1;
+      if(/privileged/i.test(t)){  }
+      else if(kickNext){ kickNext=false; showDisconnect(t.replace(/^\s*\[\d\d:\d\d:\d\d\]\s*/,"")); }
+      else if(/^Kicked with message\b/i.test(L)) kickNext=true;
+      else if(/^(Server connection timed out|Server shutting down)/i.test(L)) showDisconnect("Lost connection to the server.");
+      if(/^F1CS_RESYNC\b/.test(L)) setTimeout(()=>{ try{ resyncAll(); }catch(_){} },0);
+    }catch(_){}
+    return ol(...a);
+  };
+})();
+function showDisconnect(msg){
+  if(!document.body.classList.contains("playing")) return;
+  try{ document.exitPointerLock&&document.exitPointerLock(); }catch(_){}
+  const el=document.getElementById("disc-msg"); if(!el) return;
+  el.textContent=msg||"Disconnected.";
+  document.getElementById("discov").classList.add("on");
+}
+
+const $ = (id) => document.getElementById(id);
+async function api(path, method="GET", body=null){
+  const opt = { method, headers:{} };
+  if(body){ opt.headers["Content-Type"]="application/json"; opt.body=JSON.stringify(body); }
+  const r = await fetch(`${AUTH}${path}`, opt);
+  return r.json().catch(()=>({ok:false,error:"server error"}));
+}
+
+window.__afterFiles = async function(e){
+  return;
+  try{
+    const FS = e.em.FS;
+    const ac = new AbortController(); const to = setTimeout(()=>ac.abort(), 8000);
+    const resp = await fetch("/fonts/DejaVuSans.ttf", {signal:ac.signal}); clearTimeout(to);
+    const reg = new Uint8Array(await resp.arrayBuffer());
+    const want = ["gfx/fonts/FiraSans-Regular.ttf","gfx/fonts/tahoma.ttf","gfx/fonts/FiraSans.ttf",
+                  "gfx/fonts/verdana.ttf","gfx/fonts/Verdana.ttf","gfx/fonts/Tahoma.ttf",
+                  "gfx/fonts/arial.ttf","gfx/fonts/DejaVuSans.ttf"];
+    const bases = ["/rodir/cstrike","/rodir/valve","/rodir"];
+    let wrote=0;
+    for(const b of bases){ for(const w of want){ const p=b+"/"+w; const d=p.split("/").slice(0,-1).join("/");
+      try{FS.mkdirTree(d);}catch(_){} try{FS.writeFile(p, reg); wrote++;}catch(_){} } }
+    console.log("[fonts] loaded -> gfx/fonts/ ("+wrote+" files)");
+  }catch(err){ console.log("[fonts] error", err); }
+};
+
+function show(el,on=true){ el.classList.toggle("hidden",!on);
+  if(el.classList.contains("win")){
+    if(on){ delete el.dataset.min; winFront(el); winKeepVisible(el); }
+    else { if(el._minimizing) el.dataset.min="1"; else delete el.dataset.min; el._minimizing=false; winRefocus(); }
+    renderTaskWins();
+  } }
+document.addEventListener("click",e=>{ const b=e.target.closest&&e.target.closest('.win .title-bar-controls button[aria-label="Minimize"]'); if(b) b.closest(".win")._minimizing=true; },true);
+const TB_SKIP=new Set(["cswin","adminwin"]);
+function renderTaskWins(){
+  const box=$("tb-wins"); if(!box) return;
+  const wins=[...document.querySelectorAll(".win")].filter(w=>!TB_SKIP.has(w.id)&&(!w.classList.contains("hidden")||w.dataset.min));
+  box.replaceChildren(...wins.map(w=>{ const b=document.createElement("button"); b.className="tb-task"+(w.classList.contains("active")&&!w.classList.contains("hidden")?" on":"");
+    b.textContent=(w.querySelector(".title-bar-text")||{}).textContent||w.id; b.title=b.textContent; b.dataset.win=w.id;
+    b.onclick=ev=>{ ev.stopPropagation(); const hid=w.classList.contains("hidden");
+      if(!hid&&w.classList.contains("active")){ w._minimizing=true; show(w,false); } else { show(w,true); if(w.id==="xhwin") xhPreview(); } };
+    return b; }));
+}
+function winKeepVisible(w){
+  const r=w.getBoundingClientRect();
+  if(r.right>innerWidth+4||r.left<-4||r.top<0||r.top>innerHeight-60){ w.style.left=""; w.style.top=""; w.style.transform=""; w.style.right=""; w.style.bottom=""; }
+}
+
+let winZ=200;
+function winFront(w){
+  if(winZ>880){
+    const open=[...document.querySelectorAll(".win")].sort((a,b)=>(+a.style.zIndex||200)-(+b.style.zIndex||200));
+    winZ=200; open.forEach(x=>x.style.zIndex=++winZ);
+  }
+  w.style.zIndex=++winZ;
+  document.querySelectorAll(".win.active").forEach(x=>{ if(x!==w) x.classList.remove("active"); });
+  w.classList.add("active");
+  renderTaskWins();
+}
+function winRefocus(){
+  const open=[...document.querySelectorAll(".win:not(.hidden)")].sort((a,b)=>(+b.style.zIndex||200)-(+a.style.zIndex||200));
+  document.querySelectorAll(".win.active").forEach(x=>x.classList.remove("active"));
+  if(open[0]) open[0].classList.add("active");
+  renderTaskWins();
+}
+document.addEventListener("pointerdown",e=>{
+  const w=e.target.closest&&e.target.closest(".win"); if(!w) return;
+  winFront(w);
+  const bar=e.target.closest(".title-bar");
+  if(!bar||bar.parentElement!==w||e.target.closest("button")||e.button!==0||w.classList.contains("maxed")) return;
+  const r=w.getBoundingClientRect();
+  w.style.transform="none"; w.style.left=r.left+"px"; w.style.top=r.top+"px"; w.style.right="auto"; w.style.bottom="auto";
+  const dx=e.clientX-r.left, dy=e.clientY-r.top;
+  const move=ev=>{
+    const x=Math.min(Math.max(ev.clientX-dx, 140-r.width), innerWidth-140);
+    const y=Math.min(Math.max(ev.clientY-dy, 0), innerHeight-70);
+    w.style.left=x+"px"; w.style.top=y+"px";
+  };
+  const up=()=>{ removeEventListener("pointermove",move); removeEventListener("pointerup",up); };
+  addEventListener("pointermove",move); addEventListener("pointerup",up);
+  e.preventDefault();
+},true);
+function winToggleMax(w){ w.classList.toggle("maxed"); if(w.id==="xhwin") xhPreview(); }
+document.querySelectorAll('.win .title-bar-controls button[aria-label="Maximize"]').forEach(b=>b.addEventListener("click",()=>winToggleMax(b.closest(".win"))));
+document.addEventListener("dblclick",e=>{ const bar=e.target.closest&&e.target.closest(".win > .title-bar"); if(bar&&!e.target.closest("button")) winToggleMax(bar.parentElement); });
+addEventListener("resize",()=>{ document.querySelectorAll(".win").forEach(w=>{ if(w.style.transform!=="none") return;
+  const r=w.getBoundingClientRect(); if(r.left>innerWidth-60) w.style.left=Math.max(0,innerWidth-r.width)+"px"; if(r.top>innerHeight-80) w.style.top=Math.max(0,innerHeight-r.height-40)+"px"; }); });
+$("to-register").onclick=()=>{ show($("loginbox"),false); show($("regbox"),true); };
+$("to-login").onclick=()=>{ show($("regbox"),false); show($("loginbox"),true); };
+
+$("do-login").onclick=async()=>{
+  const r=await api("/api/login","POST",{username:$("li-user").value,password:$("li-pass").value});
+  if(!r.ok){ $("li-msg").textContent=r.error||"login failed"; return; }
+  gateEnter(r);
+};
+let pendingLogin=null;
+function gateEnter(r){
+  if(!r.must_change){ enter(r); return; }
+  pendingLogin=r;
+  show($("loginbox"),false); show($("regbox"),false); show($("pwbox"),true);
+  $("pw-msg").textContent=""; $("pw-new").value=""; $("pw-new2").value=""; $("pw-new").focus();
+}
+$("do-pwchange").onclick=async()=>{
+  const a=$("pw-new").value, b=$("pw-new2").value;
+  if(a.length<6){ $("pw-msg").textContent="password must be at least 6 characters"; return; }
+  if(a!==b){ $("pw-msg").textContent="passwords do not match"; return; }
+  const r=await api("/api/password","POST",{token:pendingLogin.token,new:a});
+  if(!r.ok){ $("pw-msg").textContent=r.error||"could not be saved"; return; }
+  const r2=pendingLogin; pendingLogin=null; r2.must_change=false;
+  show($("pwbox"),false); show($("loginbox"),true);
+  enter(r2);
+};
+$("pw-new2").addEventListener("keydown",e=>{ if(e.key==="Enter") $("do-pwchange").click(); });
+$("pw-cancel").onclick=()=>{ const t=pendingLogin&&pendingLogin.token; pendingLogin=null; if(t) api("/api/logout","POST",{token:t}); try{ localStorage.removeItem("cs16token"); }catch(_){} location.reload(); };
+$("do-register").onclick=async()=>{
+  if($("rg-pass").value.length<6){ $("rg-msg").textContent="password must be at least 6 characters"; return; }
+  if($("rg-pass").value!==$("rg-pass2").value){ $("rg-msg").textContent="passwords do not match"; return; }
+  const r=await api("/api/register","POST",{username:$("rg-user").value,password:$("rg-pass").value});
+  if(!r.ok){ $("rg-msg").textContent=r.error||"registration failed"; return; }
+  enter(r);
+};
+["li-pass"].forEach(id=>$(id).addEventListener("keydown",e=>{if(e.key==="Enter")$("do-login").click();}));
+["rg-pass2"].forEach(id=>$(id).addEventListener("keydown",e=>{if(e.key==="Enter")$("do-register").click();}));
+
+function enter(r){
+  STATE.token=r.token; STATE.username=r.username; STATE.is_admin=!!r.is_admin; STATE.settings=r.settings||{};
+  try{ localStorage.setItem("cs16token", r.token); }catch(_){}
+  applySettingsToUI();
+  show($("login"),false);
+  show($("desktop"),true); show($("taskbar"),true);
+  $("sm-user").textContent = STATE.username + (STATE.is_admin? "  (admin)":"");
+  show($("tb-admin"),STATE.is_admin); show($("sm-admin"),STATE.is_admin);
+  $("player-name-input").value = STATE.username;
+  try{ localStorage.setItem("player-name", STATE.username); }catch(_){}
+}
+function logout(){
+  try{ if(STATE.token) navigator.sendBeacon ? navigator.sendBeacon(AUTH+"/api/logout", new Blob([JSON.stringify({token:STATE.token})],{type:"text/plain"})) : api("/api/logout","POST",{token:STATE.token}); }catch(_){}
+  try{ localStorage.removeItem("cs16token"); }catch(_){}
+  location.reload();
+}
+
+$("start").onclick=(e)=>{ e.stopPropagation(); show($("startmenu"),$("startmenu").classList.contains("hidden")); };
+document.addEventListener("click",()=>show($("startmenu"),false));
+$("startmenu").onclick=(e)=>e.stopPropagation();
+
+function openCS(){ show($("cswin"),true); launchGame(); }
+$("desk-cs").ondblclick=openCS; $("desk-cs").onclick=openCS;
+$("tb-cs").onclick=openCS; $("sm-cs").onclick=()=>{show($("startmenu"),false);openCS();};
+$("cs-close").onclick=()=>show($("cswin"),false);
+
+$("sm-settings").onclick=()=>{ show($("startmenu"),false); openSettings(); };
+$("open-settings").onclick=openSettings;
+$("set-close").onclick=()=>show($("setwin"),false);
+$("set-back").onclick=()=>show($("setwin"),false);
+$("cs-min").onclick=()=>show($("cswin"),false);
+$("set-min").onclick=()=>show($("setwin"),false);
+$("admin-min").onclick=()=>show($("adminwin"),false);
+$("sm-logout").onclick=logout;
+
+$("tb-admin").onclick=openAdmin; $("sm-admin").onclick=()=>{show($("startmenu"),false);openAdmin();};
+$("admin-close").onclick=()=>show($("adminwin"),false);
+
+function clock(){ const d=new Date(); $("clock").textContent=d.toLocaleTimeString("tr-TR",{hour:"2-digit",minute:"2-digit"}); }
+clock(); setInterval(clock,10000);
+
+function launchGame(){
+  if(STATE.gameLoaded) return;
+  STATE.gameLoaded=true;
+  $("loading-status").textContent="Loading game engine...";
+  const s=document.createElement("script");
+  s.type="module"; s.src="/f1cs/csjs-f1cs.js?v=1";
+  document.head.appendChild(s);
+}
+$("play-button").addEventListener("click",()=>{
+  setTimeout(()=>{ document.body.classList.add("playing"); }, 300);
+  setTimeout(()=>{ showTeamSel(); }, 9000);
+  setTimeout(sendKnife, 15000); setTimeout(sendKnife, 30000);
+  [4000,8000,12000,16000,22000,30000].forEach(t=>setTimeout(sendAuth,t));
+  setTimeout(sendDm,16000); setTimeout(sendDm,31000);
+  let n=0; const t=setInterval(()=>{ const ok=applyCrosshair(); if(ok){ applyHud(); applySpray(); applySens(); applyGfx(); } if(ok||++n>20) clearInterval(t); }, 1500);
+});
+
+function unlockMouse(){ try{ document.exitPointerLock&&document.exitPointerLock(); }catch(_){} }
+function engCmd(c){ const e=window.__engine; if(e&&e.Cmd_ExecuteString){ try{ e.Cmd_ExecuteString(c); }catch(_){} } }
+function srvCmd(c){ engCmd("cmd "+c); }
+
+document.addEventListener("visibilitychange",()=>{
+  const m=window.__szML; if(!m||!m.L||!m.L.func) return;
+  try{ if(document.hidden) m.T(0,16); else m.T(1,1); m.L.pause(); m.L.resume(); }
+  catch(e){ console.warn("[F1CS] background loop:",e); }
+});
+
+(function(){
+  let last=performance.now(), worst=0, hid=false;
+  function f(t){ const g=t-last; last=t; if(g>worst) worst=g; requestAnimationFrame(f); }
+  requestAnimationFrame(f);
+  document.addEventListener("visibilitychange",()=>{ if(document.hidden) hid=true; });
+  setInterval(()=>{
+    const d=window.__szDelta||0; window.__szDelta=0;
+    if(document.body.classList.contains("playing") && (worst>=250 || d>0))
+      srvCmd("web_hitch "+Math.round(worst)+" "+(hid?1:0)+" "+d);
+    worst=0; hid=document.hidden;
+  },2000);
+})();
+
+let myTeam="t";
+function sendGameKey(k){
+  const kc = 48 + (parseInt(k,10)||0);
+  const tgts=[document.getElementById("canvas"), document, window].filter(Boolean);
+  for(const t of tgts){ for(const type of ["keydown","keyup"]){
+    try{ t.dispatchEvent(new KeyboardEvent(type,{key:String(k),code:"Digit"+k,keyCode:kc,which:kc,bubbles:true,cancelable:true})); }catch(_){}
+  }}
+}
+let hasJoinedOnce=false;
+let teamReq=null, teamReqT=0;
+async function syncTeam(){
+  if(!STATE.token || !document.body.classList.contains("playing")) return;
+  try{
+    const r=await api("/api/myteam?token="+encodeURIComponent(STATE.token));
+    if(!r||!r.ok||!r.team) return;
+    const t = r.team==="CT" ? "ct" : r.team==="T" ? "t" : null;
+    if(!t) return;
+    if(teamReq && Date.now()-teamReqT>2500){
+      if(teamReq!==t) fsToast("Could not change team (teams unbalanced) — you are on "+(t==="ct"?"CT":"T")+".");
+      teamReq=null;
+    }
+    if(t!==myTeam){ myTeam=t; if($("buymenu").classList.contains("on") && buyLevel!=="main") renderBuy(); }
+  }catch(_){}
+}
+setInterval(syncTeam, 2000);
+function joinTeam(team){
+  if(team!=="auto") myTeam=team;
+  const teamN  = team==="t" ? 1 : team==="ct" ? 2 : (Math.random()<0.5?1:2);
+  const modelN = teamN===2 ? (STATE.settings.modelCT||1) : (STATE.settings.modelT||1);
+  myTeam = teamN===2 ? "ct" : "t";
+  srvCmd("web_join "+teamN+" "+modelN);
+  teamReq=myTeam; teamReqT=Date.now();
+  const skin = teamN===2 ? (STATE.settings.ctSkin||"-") : (STATE.settings.tSkin||"-");
+  srvCmd("web_skin "+skin);
+  sendKnife(); sendAuth(); sendDm();
+}
+function showTeamSel(){ if(!document.body.classList.contains("playing"))return; hideBuy(); hideAdmin(); unlockMouse(); mcSetTab(myTeam==="ct"?"ct":"t"); $("teamsel").classList.add("on"); }
+function hideTeamSel(){ $("teamsel").classList.remove("on"); }
+
+const MC_INFO={
+  terror:["Phoenix Connexion","The Phoenix Connection has a reputation for eliminating anyone who stands in their way and is one of the most threatening terrorist organizations in Eastern Europe.",[21,21,21,21,21]],
+  leet:["Elite Crew","Middle Eastern fundamentalists with various ambitions, including world domination.",[21,21,21,21,21]],
+  arctic:["Arctic Avengers","A Swedish terrorist organization formed in 1977. They are famous for the Canadian Embassy bombing of 1990.",[21,21,21,21,21]],
+  guerilla:["Guerrilla Warfare","A Middle Eastern terrorist organization known for their cruelty.",[21,21,21,21,21]],
+  urban:["Seal Team 6","SEAL Team 6 (later DEVGRU) was formed in 1980 and is active at all times to protect possible U.S. targets throughout the world.",[21,21,21,21,21]],
+  gsg9:["GSG-9","A counter-terrorist force formed after the 1972 Munich Olympics terrorist attack.",[21,21,21,21,21]],
+  sas:["SAS","England's SAS, famous throughout the world, was formed by David Stirling during WWII to infiltrate deep into enemy bases.",[21,21,21,21,21]],
+  gign:["GIGN","France's elite counter-terrorist force, organized to respond quickly to any terrorist attack.",[21,21,21,21,21]],
+  alin:["Alin","Alin is a world-renowned figure from China. Despite her appearance, she goes by the nickname 'Prize Killer' for how many titles she has taken.",[21,23,26,19,21]],
+  jennifer:["Jennifer","A reporter who tried to infiltrate Rex Lab after being tipped off about a government conspiracy. She then joined the terrorists who freed her.",[22,26,22,17,18]],
+  ritsuka:["Ritsuka","Born in Asia, Ritsuka lived through the turmoils of war from an early age and became a member of the Asian Red Army.",[16,23,26,17,23]],
+  soi:["Soi","The lead researcher from the Aegis Research Institute, the vanguard against the zombies. Highly regarded for producing powerful weapons.",[18,22,20,21,24]],
+};
+const MC_BUILTIN={t:{"1":"terror","2":"leet","3":"arctic","4":"guerilla"}, ct:{"1":"urban","2":"gsg9","3":"sas","4":"gign"}};
+const MC_STATS=["Stamina","Firepower","Move Speed","Armor","Reserve Ammo"];
+let mcTab="t", mcPage=0, mcHl=-1;
+function mcKey(side,it){ return it.kind==="builtin" ? MC_BUILTIN[side][it.id] : it.id; }
+function mcItems(side){ return allItems(side); }
+function mcPages(){ return Math.max(1,Math.ceil(mcItems(mcTab).length/9)); }
+function mcShow(it){
+  if(!it){ return; }
+  const k=mcKey(mcTab,it), info=MC_INFO[k];
+  $("mc-img").src = (info && MODS) ? `/weapons/metaui/class_${k}.png` : it.img;
+  $("mc-name").textContent = info ? info[0] : it.label.replace(/[^\p{L}\p{N}\s:().'-]/gu,"").trim();
+  $("mc-desc").textContent = info ? info[1] : "Custom character.";
+  const st = info ? info[2] : [21,21,21,21,21];
+  $("mc-stats").innerHTML = MC_STATS.map((n,i)=>`<div class="mc-stat"><span>${n}</span><div class="mc-bar"><i style="width:${Math.min(100,st[i]/30*100)}%"></i></div><b>${st[i]}</b></div>`).join("");
+}
+function renderMC(){
+  document.querySelectorAll("#teamsel .mc-tab").forEach(b=>b.classList.toggle("on",b.dataset.tab===mcTab));
+  const items=mcItems(mcTab), pages=mcPages(); if(mcPage>=pages) mcPage=pages-1; if(mcPage<0) mcPage=0;
+  const eq=equippedRef(mcTab), list=$("mc-list"); list.innerHTML="";
+  const pageItems=items.slice(mcPage*9, mcPage*9+9);
+  pageItems.forEach((it,i)=>{
+    const r=document.createElement("div");
+    r.className="mc-row"+(it.kind===eq.kind&&it.id===eq.id?" eq":"")+(i===mcHl?" hl":"");
+    r.innerHTML=`<span class="mc-num">${i+1}</span><span></span>`;
+    r.lastChild.textContent=(MC_INFO[mcKey(mcTab,it)]||[it.label])[0];
+    r.onmouseenter=()=>{ mcHl=i; mcShow(it); document.querySelectorAll("#mc-list .mc-row").forEach((x,xi)=>x.classList.toggle("hl",xi===i)); };
+    r.onclick=()=>mcPick(it);
+    list.appendChild(r);
+  });
+  const a=document.createElement("div"); a.className="mc-row";
+  a.innerHTML=`<span class="mc-num">0</span><span>Auto-select</span>`; a.onclick=()=>{ joinTeam("auto"); hideTeamSel(); };
+  list.appendChild(a);
+  $("mc-page").textContent=(mcPage+1)+" / "+pages;
+  $("mc-prev").disabled=mcPage===0; $("mc-next").disabled=mcPage>=pages-1;
+  mcShow(pageItems[mcHl>=0&&mcHl<pageItems.length?mcHl:-1] || equippedItem(mcTab));
+}
+function mcPick(it){
+  if(it.kind==="builtin"){ if(mcTab==="t"){ STATE.settings.modelT=+it.id; STATE.settings.tSkin=""; } else { STATE.settings.modelCT=+it.id; STATE.settings.ctSkin=""; } }
+  else { if(mcTab==="t") STATE.settings.tSkin=it.id; else STATE.settings.ctSkin=it.id; }
+  persistSettings(); try{ renderLoadout(); }catch(_){}
+  joinTeam(mcTab); hideTeamSel();
+}
+function mcPickIndex(i){ const it=mcItems(mcTab)[mcPage*9+i]; if(it) mcPick(it); }
+function mcSetTab(t){ mcTab=t; mcHl=-1; const items=mcItems(t), e=equippedRef(t); const idx=items.findIndex(x=>x.kind===e.kind&&x.id===e.id); mcPage=idx>=0?Math.floor(idx/9):0; renderMC(); }
+document.querySelectorAll("#teamsel .mc-tab").forEach(b=>b.onclick=()=>mcSetTab(b.dataset.tab));
+$("mc-prev").onclick=()=>{ mcPage--; mcHl=-1; renderMC(); };
+$("mc-next").onclick=()=>{ mcPage++; mcHl=-1; renderMC(); };
+
+const CATS=[
+ ["1","Tabancalar","pistols"],
+ ["2","Shotguns","shotguns"],
+ ["3","SMGs","smg"],
+ ["4","Rifles","rifles"],
+ ["5","Machine Guns","mg"],
+ ["6","Primary Ammo","@primammo"],
+ ["7","Secondary Ammo","@secammo"],
+ ["8","Equipment","equip"],
+];
+const SUB={
+ pistols:{ common:[["1","Glock-18","glock",400],["2","USP .45","usp",500],["3","P228","p228",600],["4","Desert Eagle","deagle",650]],
+           t:[["5","Dual Elites","elites",800]],
+           ct:[["5","Five-SeveN","fn57",750],["6","Dual Elites","elites",800]] },
+ shotguns:{ common:[["1","M3 Super 90","m3",1700],["2","XM1014","xm1014",3000]] },
+ smg:{ t:[["1","MAC-10","mac10",1400]], ct:[["1","TMP","tmp",1250]],
+       common:[["2","MP5 Navy","mp5",1500],["3","UMP45","ump45",1700],["4","P90","p90",2350]] },
+ rifles:{ t:[["1","Galil","galil",2000],["2","AK-47","ak47",2500],["3","SG-552","sg552",3500],["6","G3SG1","g3sg1",5000]],
+          ct:[["1","FAMAS","famas",2250],["2","M4A1","m4a1",3100],["3","AUG","aug",3500],["6","SG-550","sg550",4200]],
+          common:[["4","Scout","scout",2750],["5","AWP","awp",4750]] },
+ mg:{ common:[["1","M249 Para","m249",5750]] },
+ equip:{ common:[["1","Kevlar","vest",650],["2","Kevlar + Helmet","vesthelm",1000],["3","Flashbang","flash",200],
+                 ["4","HE Grenade","hegren",300],["5","Smoke Grenade","sgren",300],["7","Night Vision","nvgs",1250]],
+         ct:[["6","Defuse Kit","defuser",200]] },
+};
+const BUY_IMG={flash:"flashbang"};
+const CATNAME={pistols:"TABANCALAR",shotguns:"SHOTGUNS",smg:"SMGS",rifles:"RIFLES",mg:"MACHINE GUNS",equip:"EQUIPMENT"};
+let buyLevel="main";
+function subList(catKey){
+  const s=SUB[catKey]; if(!s) return [];
+  return [...(s.common||[]),...(s[myTeam]||[])].sort((a,b)=>(+a[0])-(+b[0]));
+}
+function renderBuy(){
+  const crumb=$("bm-cats"), g=$("bm-grid"), title=$("bm-title");
+  crumb.innerHTML=""; g.innerHTML="";
+  if(buyLevel==="main"){
+    title.textContent="BUY";
+    for(const [num,label,key] of CATS){
+      const it=document.createElement("div"); it.className="bm-item cat";
+      it.innerHTML=`<div class="bm-num">${num}</div><div class="bm-catname">${label}</div>`;
+      it.onclick=()=>pickCat(key);
+      g.appendChild(it);
+    }
+  } else {
+    title.textContent=CATNAME[buyLevel]||"BUY";
+    const back=document.createElement("span"); back.className="bm-back"; back.textContent="← Back (0)";
+    back.onclick=()=>{ buyLevel="main"; renderBuy(); };
+    const cr=document.createElement("span"); cr.className="bm-crumb"; cr.innerHTML=`BUY › <b>${CATNAME[buyLevel]}</b>`;
+    crumb.appendChild(back); crumb.appendChild(cr);
+    for(const [num,label,cmd,price] of subList(buyLevel)){
+      const it=document.createElement("div"); it.className="bm-item";
+      it.innerHTML=`<div class="bm-num">${num}</div>`+
+        `<div class="bm-ico"><img src="/weapons/${BUY_IMG[cmd]||cmd}.png" alt="" onerror="this.style.display='none'"></div>`+
+        `<div class="bm-body"><div class="bm-wn">${label}</div>`+
+        `<div class="bm-rr"><span class="bm-wp">$${price}</span><span class="bm-wk">${cmd}</span></div></div>`;
+      it.onclick=()=>buyItem(cmd);
+      g.appendChild(it);
+    }
+  }
+}
+function pickCat(key){ if(key[0]==="@"){ buyItem(key.slice(1)); return; } buyLevel=key; renderBuy(); }
+function buyItem(cmd){ srvCmd(cmd); hideBuy(); }
+function showBuy(){ if(!document.body.classList.contains("playing"))return; hideTeamSel(); hideAdmin(); unlockMouse(); buyLevel="main"; renderBuy(); $("buymenu").classList.add("on"); syncTeam(); }
+function hideBuy(){ $("buymenu").classList.remove("on"); }
+$("bm-close").onclick=hideBuy;
+
+const AM_MAPS=CFG.maps || (!MODS ? ["de_dust2","de_dust","de_inferno","de_nuke","de_train","de_aztec","de_cbble","cs_assault","cs_office","cs_italy","de_prodigy","de_piranesi","de_vertigo"] : null) || ["fy_dust2","ar_aztec","ar_texas","ar_pokemon","fy_snow","fy_pool_day","awp_india","fy_iceworld","de_dust2","de_dust","de_inferno","de_nuke","de_train","de_aztec","de_cbble","cs_assault","cs_office","de_mirage","de_dust2_2020"];
+const AM_SURF=!MODS ? [] : ["surf_ski_2","surf_green_delux2","surf_combat"];
+const AM_DR=!MODS ? [] : ["deathrun_isle_beta1","deathrun_inferno","deathrun_jigsaw2"], AM_TDM=!MODS ? [] : ["glassfloor2019_fnl3"];
+function renderMapSec(boxId, list, icon){
+  const box=$(boxId); if(!box) return; box.innerHTML="";
+  for(const m of list){ const b=document.createElement("div"); b.className="am-map"; b.textContent=icon+" "+m;
+    b.onclick=()=>{ if(confirm("Change map to: "+m+" ?")){ srvCmd("web_admin map "+m); hideAdmin(); } }; box.appendChild(b); }
+}
+function renderAdminSurf(){
+  renderMapSec("am-dr", AM_DR, "💀"); renderMapSec("am-tdm", AM_TDM, "⚔️");
+  const box=$("am-surf"); if(!box) return; box.innerHTML="";
+  for(const m of AM_SURF){ const b=document.createElement("div"); b.className="am-map"; b.textContent="🏄 "+m;
+    b.onclick=()=>{ if(confirm("Open surf map: "+m+" ?")){ srvCmd("web_admin map "+m); hideAdmin(); } }; box.appendChild(b); }
+}
+function renderAdminMaps(){
+  renderAdminSurf();
+  const box=$("am-maps"); box.innerHTML="";
+  for(const m of AM_MAPS){ const b=document.createElement("div"); b.className="am-map"; b.textContent=m;
+    b.onclick=()=>{ if(confirm("Change map to: "+m+" ?")){ srvCmd("web_admin map "+m); hideAdmin(); } }; box.appendChild(b); }
+}
+const AM_GLOBALS=[["🔄 Round Restart","restart",null],["🔫 Friendly Fire","ff","ff"],["🌙 Low Gravity","grav","grav"],
+  ["⚡ Speed Mode","speed","speed"],["🐰 Bhop","bhop","bhop"],["♻️ Respawn Mod","respawn","respawn"],
+  ["🎯 No-Recoil","norecoil","norecoil"],["🔆 No-Spread","nospread","nospread"],["💥 Headshots Only","hsonly","hsonly"],
+  ["🎯 AWP Round","awpround",null],["🔪 Knife Round","kniferound",null],["🔁 Swap Teams","swapall",null],["💀 Slay Everyone","slayall",null]];
+let AM_MODES={};
+function renderAdminGlobals(){
+  const box=$("am-globals"); box.innerHTML="";
+  for(const [lbl,act,mk] of AM_GLOBALS){
+    const b=document.createElement("div"); b.className="am-map"+(mk&&AM_MODES[mk]?" on":""); b.textContent=lbl;
+    b.onclick=()=>{ srvCmd("web_admin "+act); setTimeout(loadAdminPlayers,500); }; box.appendChild(b);
+  }
+}
+const BOT_DIFF=["Very Easy","Easy","Normal","Hard","Expert"];
+function botCmd(c){ srvCmd("web_bots "+c); setTimeout(loadAdminPlayers,700); setTimeout(loadAdminPlayers,2500); }
+function renderAdminBots(b){
+  const box=$("am-bots"); box.innerHTML="";
+  if(!b||!b.on){ box.textContent="Bots are disabled on this server."; return; }
+  const fillRow=document.createElement("div"); fillRow.className="am-brow";
+  const fl=document.createElement("div"); fl.className="lbl"; fl.textContent="Fill empty slots with bots";
+  const fb=document.createElement("button"); fb.className="am-btn"+(b.fill?" sel":""); fb.textContent=b.fill?"ON (turn off)":"OFF (turn on)";
+  fb.onclick=()=>botCmd("fill");
+  const fh=document.createElement("div"); fh.className="cnt"; fh.textContent=b.fill?"players + bots = max (1 slot stays free)":"add/remove bots manually";
+  fillRow.append(fl,fb,fh); box.appendChild(fillRow);
+  for(const [side,lab,n,want,d] of [["t","T bots",b.nt,b.t,b.dt],["ct","CT bots",b.nct,b.ct,b.dct]]){
+    const row=document.createElement("div"); row.className="am-brow";
+    const l=document.createElement("div"); l.className="lbl"; l.textContent=lab;
+    const c=document.createElement("div"); c.className="cnt"; c.textContent=b.fill?(n+" bot"):(n+" / "+want+" bot");
+    const add=document.createElement("button"); add.className="am-btn"; add.textContent="+ Add"; add.disabled=!!b.fill; add.onclick=()=>botCmd("add "+side);
+    const rem=document.createElement("button"); rem.className="am-btn"; rem.textContent="− Remove"; rem.disabled=!!b.fill; rem.onclick=()=>botCmd("remove "+side);
+    const dl=document.createElement("div"); dl.className="cnt"; dl.style.marginLeft="10px"; dl.textContent="Difficulty:";
+    row.append(l,c,add,rem,dl);
+    BOT_DIFF.forEach((nm,i)=>{ const x=document.createElement("button"); x.className="am-btn"+(i===d?" sel":""); x.textContent=nm; x.onclick=()=>botCmd("diff "+side+" "+i); row.appendChild(x); });
+    box.appendChild(row);
+  }
+  const kr=document.createElement("div"); kr.className="am-brow";
+  const kb=document.createElement("button"); kb.className="am-btn k"; kb.textContent="Remove all bots";
+  kb.onclick=()=>{ if(confirm("Remove all bots? (Fill slots is turned off too)")) botCmd("kickall"); };
+  const kh=document.createElement("div"); kh.className="cnt"; kh.textContent="Difficulty changes apply next round. No bots on surf/deathrun maps.";
+  kr.append(kb,kh); box.appendChild(kr);
+}
+async function loadAdminPlayers(){
+  const box=$("am-players");
+  try{
+    const r=await api("/api/players?token="+encodeURIComponent(STATE.token));
+    if(!r||!r.ok){ box.textContent=(r&&r.error)?r.error:"could not be loaded"; return; }
+    AM_MODES=r.modes||{}; renderAdminGlobals();
+    renderAdminBots(r.bots||{});
+    if(!r.players||!r.players.length){ box.textContent="No players connected right now."; return; }
+    box.innerHTML="";
+    for(const p of r.players){
+      const row=document.createElement("div"); row.className="am-prow";
+      const head=document.createElement("div"); head.className="am-phead";
+      const tm=document.createElement("div"); tm.className="am-pteam "+(p.team||"SPEC"); tm.textContent=p.team||"SPEC";
+      const nm=document.createElement("div"); nm.className="am-pname"; nm.textContent=(p.name||"?")+(p.admin?"  🛡":"");
+      if(p.bot){ const t=document.createElement("span"); t.className="am-ptag"; t.textContent="BOT"; nm.appendChild(t); }
+      head.appendChild(tm); head.appendChild(nm); row.appendChild(head);
+      const btns=document.createElement("div"); btns.className="am-pbtns";
+      for(const [lbl,act,cls] of [["Slap","slap",""],["Slay","slay",""],["Freeze","freeze",""],["+Money","money",""],["God","god",""],["Glow","glow",""],["Team","swap",""],["Kick","kick","k"],["Ban","ban","k"]]){
+        const b=document.createElement("button"); b.className="am-btn "+cls; b.textContent=lbl;
+        b.onclick=()=>{ srvCmd("web_admin "+act+" "+p.uid); setTimeout(loadAdminPlayers,500); };
+        btns.appendChild(b);
+      }
+      row.appendChild(btns); box.appendChild(row);
+    }
+  }catch(_){ box.textContent="error"; }
+}
+let adminTimer=null;
+function showAdmin(){ if(!STATE.is_admin||!document.body.classList.contains("playing"))return;
+  hideTeamSel(); hideBuy(); hideDm(); unlockMouse(); renderAdminMaps(); renderAdminGlobals(); renderAdminModes(); loadAdminPlayers();
+  $("adminmenu").classList.add("on"); if(adminTimer)clearInterval(adminTimer); adminTimer=setInterval(loadAdminPlayers,3000); }
+function hideAdmin(){ $("adminmenu").classList.remove("on"); if(adminTimer){clearInterval(adminTimer);adminTimer=null;} }
+$("am-close").onclick=hideAdmin;
+function sendAnnounce(){
+  let txt=prompt("Announcement to show everyone:");
+  if(txt===null) return;
+  txt=(txt||"").trim().replace(/[";\n\r]/g," ").slice(0,120);
+  if(!txt) return;
+  srvCmd("web_admin say "+txt);
+}
+$("am-saybtn").onclick=sendAnnounce;
+
+let chatOpen=false;
+function csjsLayerOpen(sel){ const el=document.querySelector(sel); return !!(el&&!el.hidden); }
+const consoleOpenNow=()=>csjsLayerOpen("[data-csjs-console]");
+const engineMenuOpenNow=()=>csjsLayerOpen("[data-csjs-menu]");
+let consoleOpen=false;
+window.addEventListener("keydown",e=>{
+  if(!document.body.classList.contains("playing"))return;
+  const tag=(e.target&&e.target.tagName||"").toLowerCase();
+  if(tag==="input"||tag==="textarea")return;
+  const k=e.key.toLowerCase();
+  const buyOpen=$("buymenu").classList.contains("on");
+  const teamOpen=$("teamsel").classList.contains("on");
+  const adminOpen=$("adminmenu").classList.contains("on");
+  const dmOpen=$("dmmenu").classList.contains("on");
+  const overlayOpen=buyOpen||teamOpen||adminOpen||dmOpen;
+  const stop=()=>{ e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); };
+  if(consoleOpenNow()||engineMenuOpenNow()) return;
+  if(e.code==="Backquote") return;
+  if(chatOpen){ if(e.key==="Enter"||e.key==="Escape") chatOpen=false; return; }
+  if(!overlayOpen && (k==="y"||k==="u")){ chatOpen=true; return; }
+  if(buyOpen && /^[0-9]$/.test(e.key)){
+    stop();
+    if(e.key==="0"){ if(buyLevel!=="main"){ buyLevel="main"; renderBuy(); } else hideBuy(); return; }
+    if(buyLevel==="main"){ const c=CATS.find(x=>x[0]===e.key); if(c) pickCat(c[2]); }
+    else { const it=subList(buyLevel).find(x=>x[0]===e.key); if(it) buyItem(it[2]); }
+    return;
+  }
+  if(teamOpen && /^[0-9]$/.test(e.key)){
+    stop();
+    if(e.key==="0"){ joinTeam("auto"); hideTeamSel(); } else mcPickIndex(+e.key-1);
+    return;
+  }
+  if(teamOpen && ["-","+","=","ArrowLeft","ArrowRight","Tab"].includes(e.key)){
+    stop();
+    if(e.key==="-"){ if(mcPage>0){ mcPage--; mcHl=-1; renderMC(); } }
+    else if(e.key==="+"||e.key==="="){ if(mcPage<mcPages()-1){ mcPage++; mcHl=-1; renderMC(); } }
+    else mcSetTab(mcTab==="t"?"ct":"t");
+    return;
+  }
+  if(k==="p" && STATE.is_admin){ stop(); adminOpen?hideAdmin():showAdmin(); return; }
+  if(k==="n" && STATE.is_admin){ stop(); srvCmd("web_admin noclip"); return; }
+  if(k==="m"){ stop(); showTeamSel(); }
+  else if(k==="b"){ stop();
+    if(GAMEMODE===1){ dmOpen?hideDm():showDm(); }
+    else if(GAMEMODE===2){ fsToast("No buying in GunGame — every kill gives you the next weapon."); }
+    else if(GAMEMODE===5){ fsToast("No buying in CSDM — you get random weapons every spawn."); }
+    else { buyOpen?hideBuy():showBuy(); } }
+  else if(k==="escape"){ if(overlayOpen){ stop(); hideTeamSel(); hideBuy(); hideAdmin(); hideDm(); } }
+},true);
+
+const szCtrlGuard = new Set("adefghjklopqrsu".split(""));
+window.addEventListener("keydown", e => {
+  if (!document.body.classList.contains("playing")) return;
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const tag = (e.target && e.target.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "textarea") return;
+  if (szCtrlGuard.has((e.key || "").toLowerCase()) || /^F\d+$/.test(e.key)) e.preventDefault();
+}, true);
+window.addEventListener("beforeunload", e => {
+  if (!document.body.classList.contains("playing")) return;
+  e.preventDefault(); e.returnValue = "";
+});
+
+const DMP=[["ak47","AK-47","ak47"],["m4a1","M4A1","m4a1"],["awp","AWP","awp"],["famas","FAMAS","famas"],["galil","Galil","galil"],
+  ["aug","AUG","aug"],["sg552","SG-552","sg552"],["mp5navy","MP5","mp5"],["p90","P90","p90"],["ump45","UMP45","ump45"],
+  ["m3","M3","m3"],["xm1014","XM1014","xm1014"],["scout","Scout","scout"],["m249","M249","m249"]];
+const DMS=[["deagle","Desert Eagle","deagle"],["usp","USP","usp"],["glock18","Glock","glock"],["p228","P228","p228"],["fiveseven","Five-SeveN","fn57"],["elite","Dual Elites","elites"]];
+let GAMEMODE=0, voteHiddenFor=0, myVote=-1, voteEnds=0;
+let BHOP=false, bhopHeld=false, bhopRaf=0, bhopOn=false;
+function bhopTick(){
+  if(!bhopHeld){ bhopRaf=0; return; }
+  bhopOn=!bhopOn; engCmd(bhopOn?"+jump":"-jump");
+  bhopRaf=requestAnimationFrame(bhopTick);
+}
+window.addEventListener("keydown",e=>{
+  if(e.code!=="Space"||!BHOP||e.repeat||bhopHeld) return;
+  if(!document.body.classList.contains("playing")||chatOpen||consoleOpenNow()) return;
+  const tag=(e.target&&e.target.tagName||"").toLowerCase(); if(tag==="input"||tag==="textarea") return;
+  bhopHeld=true; bhopOn=true; if(!bhopRaf) bhopRaf=requestAnimationFrame(bhopTick);
+},true);
+window.addEventListener("keyup",e=>{
+  if(e.code!=="Space"||!bhopHeld) return;
+  bhopHeld=false; setTimeout(()=>engCmd("-jump"),0);
+},true);
+window.addEventListener("blur",()=>{ if(bhopHeld){ bhopHeld=false; engCmd("-jump"); } });
+
+function dmChoice(){ return STATE.settings.dm||{}; }
+function sendDm(){ if(!MODS) return; const d=dmChoice(); if(d.p||d.s) srvCmd("web_dmgun "+(d.p||"-")+" "+(d.s||"-")); }
+function renderDm(){
+  const d=dmChoice();
+  for(const [box,list,key] of [["dm-prim",DMP,"p"],["dm-sec",DMS,"s"]]){
+    const g=$(box); g.innerHTML="";
+    for(const [cmd,label,img] of list){
+      const it=document.createElement("div"); it.className="bm-item"+(d[key]===cmd?" sel":"");
+      const im=document.createElement("img"); im.src="/weapons/"+img+".png"; im.alt=""; im.onerror=()=>{im.style.display="none";};
+      const nm=document.createElement("div"); nm.textContent=label;
+      it.appendChild(im); it.appendChild(nm);
+      it.onclick=()=>{ STATE.settings.dm={...dmChoice(),[key]:cmd}; renderDm(); persistSettings(); sendDm(); };
+      g.appendChild(it);
+    }
+  }
+}
+function showDm(){ if(!document.body.classList.contains("playing"))return; hideTeamSel(); hideBuy(); hideAdmin(); unlockMouse(); renderDm(); $("dmmenu").classList.add("on"); }
+function hideDm(){ $("dmmenu").classList.remove("on"); }
+$("dm-close").onclick=hideDm;
+$("vote-hide").onclick=()=>{ voteHiddenFor=voteEnds; $("voteov").classList.remove("on"); };
+function renderVote(v){
+  const now=Math.floor(Date.now()/1000);
+  if(v.ends!==voteEnds){ voteEnds=v.ends; myVote=-1; }
+  const st=v.stage|0;
+  $("voteov").querySelector("h3").textContent = st===1 ? "🎮 MODE VOTE (1/2)" : (st===2 ? "🗳 MAP VOTE (2/2)" : "🗳 MAP VOTE");
+  $("vote-t").textContent="Left: "+Math.max(0,v.ends-now)+" s · click to vote (you can change your vote)";
+  const box=$("vote-opts"); box.innerHTML="";
+  v.options.forEach((o,i)=>{
+    const d=document.createElement("div"); d.className="vo"+(i===myVote?" mine":"");
+    const MI={classic:"🎯 Classic",surf:"🏄 Surf GunGame",gg:"🔫 GunGame",dr:"💀 Deathrun",tdm:"⚔️ Team Deathmatch",csdm:"🎲 CSDM (Random)"};
+    const a=document.createElement("span"); a.textContent=(o.map==="extend"?"⏩ Stay on this map":(st===1?(MI[o.map]||o.label||o.map):((o.map.indexOf("surf_")===0?"🏄 ":(o.map.indexOf("deathrun_")===0?"💀 ":(o.map.indexOf("glassfloor")===0?"⚔️ ":"")))+o.map)));
+    const b=document.createElement("span"); b.textContent=o.votes+" oy";
+    d.appendChild(a); d.appendChild(b);
+    d.onclick=()=>{ myVote=i; srvCmd("web_vote "+i+" "+st); renderVote(v); };
+    box.appendChild(d);
+  });
+  if(voteHiddenFor!==v.ends && !$("voteov").classList.contains("on")){ $("voteov").classList.add("on"); unlockMouse(); }
+}
+async function pollState(){
+  if(!STATE.token || !document.body.classList.contains("playing")) return;
+  try{
+    const r=await api("/api/state?token="+encodeURIComponent(STATE.token));
+    if(!r||!r.ok) return;
+    const v=r.vote;
+    if(v&&v.active&&v.options&&v.options.length) renderVote(v);
+    else { $("voteov").classList.remove("on"); if(v&&v.next){ const left=v.change_at-Math.floor(Date.now()/1000); if(left>0) fsToast("Next map: "+v.next+" ("+left+" sn)"); } }
+    BHOP = !!(r.modes && r.modes.bhop); if(!BHOP && bhopHeld){ bhopHeld=false; engCmd("-jump"); }
+    const m=r.mode||{}; const prev=GAMEMODE; GAMEMODE=m.mode|0;
+    if(GAMEMODE===1 && prev!==1 && !(dmChoice().p)) showDm();
+    const gb=$("ggboard");
+    if(GAMEMODE===2 && m.gg && m.gg.length){
+      const top=[...m.gg].sort((a,b)=>b.lvl-a.lvl).slice(0,6);
+      gb.replaceChildren();
+      const h=document.createElement("div"); h.innerHTML="<b>"+(GAMEMODE===3?"SURF GUNGAME":"GUNGAME")+"</b> (level/"+(m.levels|0)+")"; gb.appendChild(h);
+      for(const p of top){ const row=document.createElement("div"); row.textContent=p.lvl+" · "+p.name+" — "+p.wpn; if(p.name===STATE.username) row.style.color="#7dff9a"; gb.appendChild(row); }
+      gb.classList.add("on");
+    } else gb.classList.remove("on");
+  }catch(_){}
+}
+setInterval(pollState, 2000);
+function renderAdminModes(){
+  const box=$("am-modes"); if(!box) return; box.innerHTML="";
+  for(const [lbl,arg,val] of [["🎯 Normal","normal",0],["💀 Deathmatch","dm",1],["🔫 GunGame","gg",2],["🎲 CSDM (Random)","csdm",5]]){
+    const b=document.createElement("div"); b.className="am-map"+(GAMEMODE===val?" on":""); b.textContent=lbl;
+    b.onclick=()=>{ if(confirm(lbl+" — switch to this mode? (the round restarts)")){ srvCmd("web_mode "+arg); setTimeout(()=>{pollState().then(renderAdminModes);},800); } };
+    box.appendChild(b);
+  }
+  const v=document.createElement("div"); v.className="am-map"; v.textContent="🗳 Start Map Vote";
+  v.onclick=()=>{ srvCmd("web_votestart"); hideAdmin(); };
+  box.appendChild(v);
+}
+
+$("cp-do").onclick=async()=>{
+  const o=$("cp-old").value, a=$("cp-new").value, b=$("cp-new2").value, m=$("cp-msg");
+  m.style.color="#c00";
+  if(a.length<6){ m.textContent="new password must be at least 6 characters"; return; }
+  if(a!==b){ m.textContent="new passwords do not match"; return; }
+  const r=await api("/api/password","POST",{token:STATE.token,old:o,new:a});
+  if(!r.ok){ m.textContent=r.error||"could not be changed"; return; }
+  m.style.color="#060"; m.textContent="✓ changed (sessions on other devices were logged out)";
+  $("cp-old").value=$("cp-new").value=$("cp-new2").value="";
+};
+
+function openSettings(){
+  show($("setwin"),true);
+  $("sens-val").value = STATE.settings.sens||sens||2.5;
+  gfxToUI();
+  api(`/api/spray?token=${encodeURIComponent(STATE.token)}`).then(r=>{
+    if(r&&r.ok&&typeof r.spray==="string"&&/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(r.spray)){
+      const im=new Image(); im.src=r.spray; im.style.cssText="max-width:120px;border:1px solid #888"; $("spray-prev").replaceChildren(im); }
+  }).catch(()=>{});
+}
+let chShape=STATE.settings.chShape||"off", chColor=STATE.settings.chColor||"#36ff36",
+    chSize=STATE.settings.chSize||10, chThick=STATE.settings.chThick||3,
+    hudScale=STATE.settings.hudScale||2, sens=STATE.settings.sens||2.5, sprayData=null;
+function applyHud(){ const eng=window.__engine; if(eng&&typeof eng.Cmd_ExecuteString==="function"){ try{ eng.Cmd_ExecuteString("hud_scale "+hudScale); }catch(_){} } }
+function applySens(){ const eng=window.__engine; if(eng&&typeof eng.Cmd_ExecuteString==="function"){ try{ eng.Cmd_ExecuteString("sensitivity "+sens); }catch(_){} } }
+$("sens-apply").onclick=()=>{
+  let v=parseFloat($("sens-val").value); if(isNaN(v)) v=2.5; v=Math.max(0.1,Math.min(20,v));
+  sens=Math.round(v*100)/100; $("sens-val").value=sens; STATE.settings.sens=sens;
+  applySens(); persistSettings();
+  $("sens-msg").textContent="✓ "+sens;
+};
+
+function buildXhair(shape,color,size,thick){
+  const g=Math.max(2,Math.round(size*0.35)), ext=size+g, pad=thick+6, dim=(ext+pad)*2, c=dim/2;
+  const L=(x1,y1,x2,y2)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${thick}" stroke-linecap="round"/>`;
+  let s="";
+  if(shape==="cross"||shape==="crossdot") s+=L(c-ext,c,c-g,c)+L(c+g,c,c+ext,c)+L(c,c-ext,c,c-g)+L(c,c+g,c,c+ext);
+  if(shape==="tcross") s+=L(c-ext,c,c-g,c)+L(c+g,c,c+ext,c)+L(c,c+g,c,c+ext);
+  if(shape==="x"){ const d=Math.round(size*0.75); s+=L(c-g-d,c-g-d,c-g,c-g)+L(c+g,c+g,c+g+d,c+g+d)+L(c-g-d,c+g+d,c-g,c+g)+L(c+g,c-g,c+g+d,c-g-d); }
+  if(shape==="circle") s+=`<circle cx="${c}" cy="${c}" r="${size}" stroke="${color}" stroke-width="${thick}" fill="none"/>`;
+  if(shape==="dot"||shape==="crossdot") s+=`<circle cx="${c}" cy="${c}" r="${Math.max(2,thick)}" fill="${color}"/>`;
+  return `<svg width="${dim}" height="${dim}" xmlns="http://www.w3.org/2000/svg">${s}</svg>`;
+}
+function drawCross(){
+  const box=$("ch-prev");
+  if(box){ let cv=box.querySelector("canvas"); if(!cv){ box.innerHTML='<canvas width="70" height="70"></canvas>'; cv=box.querySelector("canvas"); }
+    const g=cv.getContext("2d"); g.fillStyle="#2b2b2b"; g.fillRect(0,0,70,70); xhRender(g,70,70,getXh(),720,0); }
+  markHud();
+}
+function liveApply(){ STATE.settings.chShape=chShape; STATE.settings.chColor=chColor; STATE.settings.chSize=chSize; STATE.settings.chThick=chThick; drawCross(); if(document.body.classList.contains("playing")) applyCrosshair(); }
+$("hud-scale").onclick=e=>{ if(e.target.dataset.h){ hudScale=+e.target.dataset.h; markHud(); applyHud(); } };
+function markHud(){ [...$("hud-scale").children].forEach(b=>b.classList.toggle("sel",+b.dataset.h===hudScale)); }
+$("spray-file").onchange=e=>{
+  const f=e.target.files[0]; if(!f) return;
+  if(f.size>512*1024){ $("set-msg").style.color="#c00"; $("set-msg").textContent="file is larger than 512KB"; return; }
+  if(!/^image\/(png|jpe?g|gif|webp)$/.test(f.type)){ $("set-msg").style.color="#c00"; $("set-msg").textContent="PNG/JPG/GIF/WEBP only"; return; }
+  const rd=new FileReader(); rd.onload=()=>{ sprayData=rd.result; const im=new Image(); im.src=sprayData; im.style.cssText="max-width:120px;border:1px solid #888"; $("spray-prev").replaceChildren(im); $("set-msg").textContent=""; }; rd.readAsDataURL(f);
+};
+$("set-save").onclick=async()=>{
+  let sv=parseFloat($("sens-val").value); if(!isNaN(sv)) sens=Math.max(0.1,Math.min(20,Math.round(sv*100)/100));
+  STATE.settings.chShape=chShape; STATE.settings.chColor=chColor; STATE.settings.chSize=chSize; STATE.settings.chThick=chThick; STATE.settings.hudScale=hudScale; STATE.settings.sens=sens;
+  const r=await persistSettings();
+  if(sprayData){ await api("/api/spray","POST",{token:STATE.token,spray:sprayData}); }
+  $("set-msg").style.color = r.ok? "#060":"#c00";
+  $("set-msg").textContent = r.ok? "Saved ✓":(r.error||"error");
+  applySettingsToGame();
+};
+function applySettingsToUI(){ chShape=STATE.settings.chShape||"off"; chColor=STATE.settings.chColor||"#36ff36"; chSize=STATE.settings.chSize||10; chThick=STATE.settings.chThick||3; hudScale=STATE.settings.hudScale||2; sens=STATE.settings.sens||2.5; const si=$("sens-val"); if(si) si.value=sens; drawCross(); }
+
+function hexRgb(h){ h=(h||"#36ff36").replace("#",""); return {r:parseInt(h.slice(0,2),16),g:parseInt(h.slice(2,4),16),b:parseInt(h.slice(4,6),16)}; }
+
+const XH_DEFAULT={mode:"classic",color:"#36ff36",alpha:255,csize:"medium",size:4,thick:1,gap:0,pad:1,dot:0,t:0,dyn:1};
+const XH_COLORS=["#36ff36","#00ff00","#ffff00","#00ffff","#ff00ff","#ff3030","#ffffff","#ff8c00","#4fc3ff"];
+const XH_PRESETS=[
+  ["Classic 1.6",{mode:"classic",color:"#36ff36",csize:"medium"}],
+  ["Standart",{mode:"adv",color:"#36ff36",alpha:255,size:4,thick:1,gap:0,pad:1,dot:0,t:0,dyn:1}],
+  ["Small static",{mode:"adv",color:"#00ffff",alpha:255,size:2.5,thick:1,gap:-2,pad:1,dot:0,t:0,dyn:0}],
+  ["Cross + dot",{mode:"adv",color:"#ff3030",alpha:255,size:3,thick:1,gap:0,pad:1,dot:1,t:0,dyn:0}],
+  ["Dot only",{mode:"adv",color:"#ffff00",alpha:255,size:0,thick:1.5,gap:-4,pad:0,dot:1,t:0,dyn:0}],
+  ["Thick T",{mode:"adv",color:"#ffff00",alpha:255,size:4,thick:2,gap:1,pad:1,dot:0,t:1,dyn:0}],
+  ["Thin long",{mode:"adv",color:"#ffffff",alpha:230,size:7,thick:0.5,gap:1,pad:0,dot:0,t:0,dyn:1}],
+  ["Pink mini",{mode:"adv",color:"#ff00ff",alpha:255,size:2,thick:1,gap:-1,pad:1,dot:1,t:0,dyn:0}],
+  ["AWP kafa",{mode:"adv",color:"#00ff00",alpha:255,size:5,thick:1,gap:-3,pad:1,dot:0,t:0,dyn:0}],
+];
+function getXh(){
+  const s=STATE.settings||{};
+  if(s.xh&&typeof s.xh==="object") return {...XH_DEFAULT,...s.xh};
+  const cs=(s.chSize||10)>=16?"large":((s.chSize||10)>=10?"medium":"small");
+  return {...XH_DEFAULT,color:s.chColor||XH_DEFAULT.color,csize:cs};
+}
+function xhRender(g,W,H,xh,screenH,dynExtra){
+  const rint=v=>Math.round(v), S=v=>rint(v*screenH/480);
+  const cx=Math.floor(W/2), cy=Math.floor(H/2);
+  const rgb=hexRgb(xh.color);
+  if(xh.mode==="classic"){
+    const L={small:5,medium:7,large:9}[xh.csize]||7, len=S(L*0.5), gap=S(4+dynExtra), th=Math.max(1,S(0.45));
+    g.fillStyle=`rgb(${rgb.r},${rgb.g},${rgb.b})`;
+    g.fillRect(cx-gap-len,cy,len,th); g.fillRect(cx+gap+1,cy,len,th);
+    g.fillRect(cx,cy-gap-len,th,len); g.fillRect(cx,cy+gap+1,th,len);
+    return;
+  }
+  const gap=S(4+(+xh.gap)+(xh.dyn?dynExtra:0)), length=S(+xh.size), thick=Math.max(1,S(+xh.thick));
+  const h2=Math.trunc(thick/2);
+  const iL=cx-gap-h2, iR=iL+2*gap+thick, iT=cy-gap-h2, iB=iT+2*gap+thick;
+  const oL=iL-length, oR=iR+length, oT=iT-length, oB=iB+length;
+  const y0=cy-h2, x0=cx-h2, y1=y0+thick, x1=x0+thick;
+  const secs=[];
+  if(xh.dot) secs.push([x0,y0,x1,y1]);
+  if(length>0){ if(!xh.t) secs.push([x0,oT,x1,iT]); secs.push([x0,iB,x1,oB],[oL,y0,iL,y1],[iR,y0,oR,y1]); }
+  const a=Math.max(0,Math.min(255,+xh.alpha))/255, pad=0;
+  if(pad){ g.fillStyle=`rgba(0,0,0,${a})`;
+    for(const [a0,b0,a1,b1] of secs){ g.fillRect(a0-pad,b0-pad,a1-a0+2*pad,pad); g.fillRect(a0-pad,b1,a1-a0+2*pad,pad); g.fillRect(a0-pad,b0,pad,b1-b0); g.fillRect(a1,b0,pad,b1-b0); } }
+  g.fillStyle=`rgba(${rgb.r},${rgb.g},${rgb.b},${a})`;
+  for(const [a0,b0,a1,b1] of secs) g.fillRect(a0,b0,a1-a0,b1-b0);
+}
+let xhEdit={...XH_DEFAULT}, xhBg="dust", xhDemoT=0, xhAnim=null;
+function xhDrawBg(g,W,H){
+  const grad=(stops)=>{ const l=g.createLinearGradient(0,0,0,H); stops.forEach(([o,c])=>l.addColorStop(o,c)); return l; };
+  if(xhBg==="dust"){ g.fillStyle=grad([[0,"#8fb4d9"],[.42,"#d8c9a3"],[.43,"#c7a76b"],[1,"#9c7b45"]]); g.fillRect(0,0,W,H);
+    g.fillStyle="#b8955a"; g.fillRect(W*.06,H*.18,W*.3,H*.5); g.fillStyle="#a8844c"; g.fillRect(W*.62,H*.1,W*.32,H*.6);
+    g.fillStyle="#3a2e1c"; g.fillRect(W*.7,H*.35,W*.08,H*.35); g.fillStyle="#7a5a30"; g.fillRect(W*.42,H*.5,W*.14,H*.16); }
+  else if(xhBg==="sky"){ g.fillStyle=grad([[0,"#3d7fd1"],[1,"#cfe6ff"]]); g.fillRect(0,0,W,H);
+    g.fillStyle="#fff8"; for(const [x,y,r] of [[.2,.3,40],[.27,.28,30],[.7,.2,46],[.78,.24,32]]){ g.beginPath(); g.arc(W*x,H*y,r,0,7); g.fill(); } }
+  else if(xhBg==="snow"){ g.fillStyle=grad([[0,"#e9f2fb"],[.5,"#ffffff"],[1,"#cfdbe6"]]); g.fillRect(0,0,W,H);
+    g.fillStyle="#9fb3c6"; g.fillRect(W*.1,H*.3,W*.25,H*.45); g.fillStyle="#7d93a8"; g.fillRect(W*.6,H*.25,W*.3,H*.5); }
+  else { g.fillStyle=grad([[0,"#16181c"],[1,"#2b2a26"]]); g.fillRect(0,0,W,H);
+    g.fillStyle="#3a3832"; g.fillRect(W*.1,H*.3,W*.3,H*.5); g.fillStyle="#24231f"; g.fillRect(W*.6,H*.2,W*.25,H*.6); }
+}
+function xhPreview(){
+  const cv=$("xh-canvas"); if(!cv) return; const g=cv.getContext("2d");
+  g.imageSmoothingEnabled=false; xhDrawBg(g,cv.width,cv.height);
+  let extra=0; if($("xh-demo")&&$("xh-demo").checked){ const p=(Math.sin(xhDemoT)+1)/2; extra=p*6; }
+  const k=cv.width/Math.max(1,cv.clientWidth||cv.width);
+  xhRender(g,cv.width,cv.height,xhEdit,1080*k,extra);
+}
+function xhSyncUI(){
+  const e=xhEdit;
+  [...$("xh-mode").children].forEach(b=>b.classList.toggle("sel",b.dataset.m===e.mode));
+  $("xh-classic-box").style.display=e.mode==="classic"?"":"none";
+  $("xh-adv").classList.toggle("off",e.mode==="classic");
+  $("xh-adv").style.display=e.mode==="classic"?"none":"";
+  [...$("xh-csz").children].forEach(b=>b.classList.toggle("sel",b.dataset.s===e.csize));
+  for(const k of ["alpha","size","thick","gap"]){ $("xh-"+k).value=e[k]; $("xh-"+k+"-o").textContent=(+e[k]).toString(); }
+  $("xh-dot").checked=!!e.dot; $("xh-t").checked=!!e.t; $("xh-dyn").checked=!!e.dyn;
+  [...$("xh-sw").querySelectorAll("button")].forEach(b=>b.classList.toggle("sel",b.dataset.c.toLowerCase()===e.color.toLowerCase()));
+  $("xh-color").value=e.color;
+  [...$("xh-bgs").querySelectorAll("button")].forEach(b=>b.classList.toggle("sel",b.dataset.bg===xhBg));
+  xhPreview();
+}
+function xhBuild(){
+  $("xh-sw").innerHTML=XH_COLORS.map(c=>`<button data-c="${c}" style="background:${c}" title="${c}"></button>`).join("")+'<input type="color" id="xh-color" title="Custom colour">';
+  $("xh-presets").innerHTML=XH_PRESETS.map(([n],i)=>`<button class="xpbtn" data-i="${i}">${n}</button>`).join("");
+  $("xh-sw").onclick=e=>{ const c=e.target.dataset&&e.target.dataset.c; if(c){ xhEdit.color=c; xhSyncUI(); } };
+  $("xh-color").oninput=e=>{ xhEdit.color=e.target.value; xhSyncUI(); };
+  $("xh-presets").onclick=e=>{ const i=e.target.dataset&&e.target.dataset.i; if(i!=null){ xhEdit={...XH_DEFAULT,...xhEdit,...XH_PRESETS[+i][1]}; xhSyncUI(); } };
+  $("xh-mode").onclick=e=>{ const m=e.target.dataset&&e.target.dataset.m; if(m){ xhEdit.mode=m; xhSyncUI(); } };
+  $("xh-csz").onclick=e=>{ const s=e.target.dataset&&e.target.dataset.s; if(s){ xhEdit.csize=s; xhSyncUI(); } };
+  for(const k of ["alpha","size","thick","gap"]) $("xh-"+k).oninput=e=>{ xhEdit[k]=+e.target.value; xhSyncUI(); };
+  $("xh-dot").onchange=e=>{ xhEdit.dot=e.target.checked?1:0; xhSyncUI(); };
+  $("xh-t").onchange=e=>{ xhEdit.t=e.target.checked?1:0; xhSyncUI(); };
+  $("xh-dyn").onchange=e=>{ xhEdit.dyn=e.target.checked?1:0; xhSyncUI(); };
+  $("xh-bgs").onclick=e=>{ const b=e.target.dataset&&e.target.dataset.bg; if(b){ xhBg=b; xhSyncUI(); } };
+  $("xh-demo").onchange=e=>{ if(e.target.checked){ const tick=()=>{ xhDemoT+=0.08; xhPreview(); xhAnim=requestAnimationFrame(tick); }; tick(); } else { cancelAnimationFrame(xhAnim); xhPreview(); } };
+  $("xh-import").onclick=()=>{
+    const m=$("xh-msg");
+    try{ const d=decodeXhCode($("xh-code").value); xhEdit={...XH_DEFAULT,...xhFromCode(d)};
+      xhEdit.size=Math.min(12,Math.max(0,xhEdit.size)); xhEdit.thick=Math.min(4,Math.max(0.25,xhEdit.thick)); xhEdit.gap=Math.min(10,Math.max(-4,xhEdit.gap)); xhEdit.pad=0;
+      m.style.color="#060"; m.textContent=`✓ Code applied (${d.format}). Press Save if you like it.`; xhSyncUI(); }
+    catch(err){ m.style.color="#c00"; m.textContent="✗ "+err.message; }
+  };
+  $("xh-save").onclick=async()=>{
+    STATE.settings.xh={...xhEdit}; const r=await persistSettings();
+    $("xh-save-msg").style.color=r&&r.ok?"#060":"#c00"; $("xh-save-msg").textContent=r&&r.ok?"Saved ✓":((r&&r.error)||"error");
+    applyCrosshair();
+  };
+  $("xh-code").addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); $("xh-import").click(); } });
+  $("xh-code").addEventListener("paste",()=>setTimeout(()=>{ if($("xh-code").value.trim().length>=30) $("xh-import").click(); },0));
+  $("xh-reset").onclick=()=>{ xhEdit={...XH_DEFAULT}; xhSyncUI(); };
+  window.addEventListener("resize",()=>{ if(!$("xhwin").classList.contains("hidden")) xhPreview(); });
+}
+function openXh(){ xhEdit=getXh(); show($("xhwin"),true); $("xh-save-msg").textContent=""; $("xh-msg").textContent=""; xhSyncUI(); }
+function closeXh(){ show($("xhwin"),false); if(xhAnim){ cancelAnimationFrame(xhAnim); $("xh-demo").checked=false; } }
+
+function applyCrosshair(){
+  drawCross();
+  const eng=window.__engine;
+  if(!eng||typeof eng.Cmd_ExecuteString!=="function") return false;
+  const x=s=>{try{eng.Cmd_ExecuteString(s);}catch(_){}};
+  const xh=getXh(), c=hexRgb(xh.color);
+  x("crosshair 1");
+  x(`cl_crosshair_color "${c.r} ${c.g} ${c.b}"`);
+  x(`cl_crosshair_size "${xh.csize||"medium"}"`);
+  x("cl_crosshair_translucent 0");
+  x("cl_dynamiccrosshair 1");
+  if(xh.mode==="adv"){
+    const size=Math.max(0,+xh.size||0), dot=xh.dot?1:0;
+    x(`xhair_color "${c.r} ${c.g} ${c.b} ${Math.round(+xh.alpha||255)}"`);
+    x(`xhair_size "${size}"`); x(`xhair_thick "${Math.max(0,+xh.thick||0)}"`); x(`xhair_gap "${+xh.gap||0}"`);
+    x("xhair_pad 0");
+    x(`xhair_dot "${dot}"`); x(`xhair_t "${xh.t?1:0}"`);
+    x(`xhair_dynamic_scale "${xh.dyn?1:0}"`); x(`xhair_dynamic_move "${xh.dyn?1:0}"`); x(`xhair_gap_useweaponvalue "${xh.dyn?1:0}"`);
+    x("xhair_additive 0");
+    x("xhair_enable 1");
+  } else {
+    x("xhair_enable 0");
+  }
+  x("hud_fastswitch 1");
+  x("_cl_autowepswitch 1");
+  return true;
+}
+
+async function imageToSprayWad(dataUrl){
+  const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=dataUrl;});
+  const W=64,H=64;
+  const cv=document.createElement("canvas"); cv.width=W; cv.height=H;
+  const ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H); ctx.drawImage(img,0,0,W,H);
+  const px=ctx.getImageData(0,0,W,H).data;
+  const pal=[];
+  for(let r=0;r<6;r++)for(let g=0;g<6;g++)for(let b=0;b<6;b++) pal.push([r*51,g*51,b*51]);
+  for(let i=0;i<39;i++){const v=Math.round(i*255/38); pal.push([v,v,v]);}
+  while(pal.length<256) pal.push([0,0,0]);
+  pal[255]=[0,0,255];
+  const nearest=(r,g,b)=>{let bi=0,bd=1e9; for(let i=0;i<255;i++){const p=pal[i];const d=(p[0]-r)**2+(p[1]-g)**2+(p[2]-b)**2; if(d<bd){bd=d;bi=i;}} return bi;};
+  const mip0=new Uint8Array(W*H);
+  for(let i=0;i<W*H;i++){ const a=px[i*4+3]; mip0[i]= a<128?255:nearest(px[i*4],px[i*4+1],px[i*4+2]); }
+  const down=(s,sw,sh)=>{const dw=sw>>1,dh=sh>>1,d=new Uint8Array(dw*dh); for(let y=0;y<dh;y++)for(let x=0;x<dw;x++) d[y*dw+x]=s[(y*2)*sw+(x*2)]; return {d,dw,dh};};
+  const m1=down(mip0,W,H),m2=down(m1.d,m1.dw,m1.dh),m3=down(m2.d,m2.dw,m2.dh);
+  const name="{LOGO";
+  const hdr=16+4+4+16, o0=hdr, o1=o0+W*H, o2=o1+m1.d.length, o3=o2+m2.d.length, pOff=o3+m3.d.length;
+  const mtSize=pOff+2+768+2, mt=new Uint8Array(mtSize), mv=new DataView(mt.buffer);
+  for(let i=0;i<name.length;i++) mt[i]=name.charCodeAt(i);
+  mv.setInt32(16,W,true); mv.setInt32(20,H,true);
+  mv.setInt32(24,o0,true); mv.setInt32(28,o1,true); mv.setInt32(32,o2,true); mv.setInt32(36,o3,true);
+  mt.set(mip0,o0); mt.set(m1.d,o1); mt.set(m2.d,o2); mt.set(m3.d,o3);
+  mv.setInt16(pOff,256,true);
+  for(let i=0;i<256;i++){ mt[pOff+2+i*3]=pal[i][0]; mt[pOff+2+i*3+1]=pal[i][1]; mt[pOff+2+i*3+2]=pal[i][2]; }
+  const dEnt=32, wadSize=12+mtSize+dEnt, wad=new Uint8Array(wadSize), wv=new DataView(wad.buffer);
+  wad[0]=87;wad[1]=65;wad[2]=68;wad[3]=51;
+  wv.setInt32(4,1,true); wv.setInt32(8,12+mtSize,true);
+  wad.set(mt,12);
+  const d=12+mtSize;
+  wv.setInt32(d,12,true); wv.setInt32(d+4,mtSize,true); wv.setInt32(d+8,mtSize,true);
+  wad[d+12]=0x43; wad[d+13]=0; wv.setInt16(d+14,0,true);
+  for(let i=0;i<name.length;i++) wad[d+16+i]=name.charCodeAt(i);
+  return wad;
+}
+
+async function applySpray(){
+  const eng=window.__engine;
+  if(!eng||!eng.em||!eng.em.FS) return false;
+  try{
+    const r=await api(`/api/spray?token=${encodeURIComponent(STATE.token)}`);
+    if(!r||!r.ok||!r.spray) return false;
+    const wad=await imageToSprayWad(r.spray); if(!wad) return false;
+    let wrote=false;
+    for(const p of ["cstrike/tempdecal.wad","/rodir/cstrike/tempdecal.wad","valve/tempdecal.wad"]){
+      try{ eng.em.FS.writeFile(p,wad); wrote=true; }catch(_){}
+    }
+    return wrote;
+  }catch(_){ return false; }
+}
+
+const GFX_PRESETS={
+  low:  {fps:60,  tex:"1",  decals:256,  dyn:false, detail:false, shadow:false},
+  mid:  {fps:100, tex:"4",  decals:1024, dyn:true,  detail:false, shadow:false},
+  high: {fps:100, tex:"8",  decals:4096, dyn:true,  detail:true,  shadow:false},
+  ultra:{fps:144, tex:"16", decals:4096, dyn:true,  detail:true,  shadow:true},
+};
+const GFX_DEFAULT={preset:"high", ...GFX_PRESETS.high, bright:0, gamma:2.5, showfps:false, hit:true, dmg:true, kc:true, hands:true, ann:1};
+function gfx(){ return {...GFX_DEFAULT, ...(STATE.settings.gfx||{})}; }
+function applyGfx(){
+  const eng=window.__engine; if(!eng||typeof eng.Cmd_ExecuteString!=="function") return;
+  const g=gfx(), x=c=>{ try{ eng.Cmd_ExecuteString(c); }catch(_){} };
+  x("fps_max "+(+g.fps||100));
+  x("bind f inspect");
+  if(g.tex==="retro"){ x("gl_texture_nearest 1"); x("gl_anisotropy 1"); }
+  else { x("gl_texture_nearest 0"); x("gl_anisotropy "+(+g.tex||1)); }
+  x("r_decals "+(+g.decals||1024));
+  x("r_dynamic "+(g.dyn?1:0)); x("r_detailtextures "+(g.detail?1:0)); x("r_shadows "+(g.shadow?1:0));
+  x("brightness "+(+g.bright||0)); x("gamma "+(+g.gamma||2.5));
+  x("cl_showfps "+(g.showfps?1:0));
+  x("hud_metaui "+(MODS?1:0)); x("hud_metaui_hit "+(g.hit?1:0)); x("hud_metaui_dmgnum "+(g.dmg?1:0)); x("hud_metaui_killcam "+(g.kc?1:0)); x("hud_metaui_hands "+(g.hands?1:0)); x("hud_metaui_announce "+(+g.ann>=0?+g.ann:1));
+}
+function gfxToUI(){
+  const g=gfx();
+  $("gfx-fps").value=String(g.fps); $("gfx-tex").value=String(g.tex); $("gfx-decals").value=String(g.decals);
+  $("gfx-bright").value=g.bright; $("gfx-gamma").value=g.gamma;
+  $("gfx-dyn").checked=!!g.dyn; $("gfx-detail").checked=!!g.detail; $("gfx-shadow").checked=!!g.shadow; $("gfx-showfps").checked=!!g.showfps;
+  $("gfx-hit").checked=!!g.hit; $("gfx-dmg").checked=!!g.dmg; $("gfx-kc").checked=!!g.kc; $("gfx-hands").checked=!!g.hands; $("gfx-ann").value=String(g.ann??1);
+  document.querySelectorAll("#gfx-preset button").forEach(b=>b.classList.toggle("sel", b.dataset.p===g.preset));
+}
+function gfxFromUI(preset){
+  STATE.settings.gfx={ preset: preset||"custom",
+    fps:+$("gfx-fps").value, tex:$("gfx-tex").value, decals:+$("gfx-decals").value,
+    bright:+$("gfx-bright").value, gamma:+$("gfx-gamma").value,
+    dyn:$("gfx-dyn").checked, detail:$("gfx-detail").checked, shadow:$("gfx-shadow").checked, showfps:$("gfx-showfps").checked,
+    hit:$("gfx-hit").checked, dmg:$("gfx-dmg").checked, kc:$("gfx-kc").checked, hands:$("gfx-hands").checked, ann:+$("gfx-ann").value };
+  gfxToUI(); applyGfx();
+}
+document.querySelectorAll("#gfx-preset button").forEach(b=>b.onclick=()=>{
+  STATE.settings.gfx={...gfx(), ...GFX_PRESETS[b.dataset.p], preset:b.dataset.p}; gfxToUI(); applyGfx();
+});
+["gfx-fps","gfx-tex","gfx-decals","gfx-dyn","gfx-detail","gfx-shadow","gfx-showfps","gfx-hit","gfx-dmg","gfx-kc","gfx-hands","gfx-ann"].forEach(id=>$(id).addEventListener("change",()=>gfxFromUI()));
+["gfx-bright","gfx-gamma"].forEach(id=>$(id).addEventListener("input",()=>gfxFromUI(gfx().preset==="custom"?"custom":gfx().preset)));
+function applySettingsToGame(){ applyCrosshair(); applyHud(); applySpray(); applySens(); applyGfx(); }
+
+window.__sprayDebug=function(){
+  const eng=window.__engine;
+  if(!eng){ console.log("[spray] no engine (press Play first)"); return; }
+  if(!eng.em||!eng.em.FS){ console.log("[spray] no FS access. engine keys:", Object.keys(eng)); return; }
+  const FS=eng.em.FS;
+  const ls=(d)=>{ try{ return FS.readdir(d).filter(x=>x!=="."&&x!==".."); }catch(e){ return "YOK:"+e.message; } };
+  console.log("[spray] FS / =>", ls("/"));
+  for(const d of ["cstrike","valve","/rodir","/rwdir","/rodir/cstrike","/rwdir/cstrike","rodir","rwdir"]) console.log("[spray]",d,"=>",ls(d));
+  console.log("[spray] CWD attempt:", (()=>{try{return FS.cwd();}catch(e){return e.message;}})());
+};
+
+window.addEventListener("cs-engine-ready",()=>{ let n=0; const t=setInterval(()=>{ const ok=applyCrosshair(); if(ok){ applyHud(); applySens(); applyGfx(); } if(ok||++n>25) clearInterval(t); },1000); });
+
+async function admUserAction(username, action, extra){
+  const r=await api("/api/admin/user","POST",Object.assign({token:STATE.token,username,action},extra||{}));
+  if(r&&r.ok){ openAdmin(); } else { alert((r&&r.error)||"action failed"); }
+}
+function admReset(username){
+  const pw=prompt(`${username} — ONE-TIME password (at least 6 characters).\nThe user must choose their own password at the next login:`);
+  if(pw===null) return;
+  if((pw||"").length<6){ alert("password must be at least 6 characters"); return; }
+  admUserAction(username,"reset",{password:pw});
+}
+function admDelete(username){ if(confirm(`${username} — delete this account permanently?`)) admUserAction(username,"delete",{}); }
+function admSetAdmin(username,mk){ if(confirm(`${username} ${mk?"be made ADMIN":"lose admin rights"}?`)) admUserAction(username,"setadmin",{admin:mk}); }
+async function openAdmin(){
+  show($("adminwin"),true);
+  $("admin-me").textContent=STATE.username;
+  const box=$("admin-users"); box.textContent="Loading…";
+  const r=await api(`/api/admin/users?token=${encodeURIComponent(STATE.token)}`);
+  if(!r.ok){ box.textContent=r.error||"could not be loaded"; return; }
+  const tbl=document.createElement("table"); tbl.className="ulist";
+  tbl.innerHTML="<tr><th>User</th><th>Role</th><th>Actions</th></tr>";
+  for(const u of r.users){
+    const tr=document.createElement("tr");
+    const td1=document.createElement("td"); td1.textContent=u.username;
+    const td2=document.createElement("td"); td2.textContent=(u.is_admin?"🛡 admin":"player")+(u.must_change?" · 🔒 waiting for new password":"");
+    const td3=document.createElement("td");
+    const mk=(lbl,fn)=>{ const b=document.createElement("button"); b.className="xpbtn"; b.textContent=lbl; b.onclick=fn; td3.appendChild(b); };
+    mk("🔑 Password",()=>admReset(u.username));
+    if(u.username!==STATE.username){
+      mk(u.is_admin?"Remove Admin":"Make Admin",()=>admSetAdmin(u.username,!u.is_admin));
+      if(!u.is_admin) mk("🗑 Delete",()=>admDelete(u.username));
+    }
+    tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tbl.appendChild(tr);
+  }
+  box.innerHTML=""; box.appendChild(tbl);
+}
+
+const MODELS={
+  t:[["1","Phoenix","t1"],["2","L337 Krew","t2"],["3","Arctic","t3"],["4","Guerilla","t4"]],
+  ct:[["1","SEAL Team 6","ct1"],["2","GSG-9","ct2"],["3","SAS","ct3"],["4","GIGN","ct4"]]
+};
+const CT_SKINS=!MODS ? [] : [
+  ["sakura","Sakura 🌸"],["mirage","CS:NZ Mirage"],["soi","Soi Tactical"],["isabella","Isabella"],
+  ["sonya","Sonya"],["sfisher","Sam Fisher"],["ghost","Ghost (MW2)"],["ritsuka","Agent Ritsuka"],
+  ["bond","James Bond 007"],["spiderman","Spider-Man"],["cyborg","Cyborg"],["robocop","Robocop"],["optimus","Optimus Prime"],["buffclass19s1ct","Aetheris (CSO)"],["buffclass23s2ct","Blue Rabbit Mirage (CSO)"],["buffclass24s2ct","Evita (CSO)"],["buffclass25s4ct","Gracia (CSO)"],["buffclasslycan","Sonya Lycanthrope (CSO)"],["buffclass24s1ct","Xiao Ming (CSO)"],["buffclass20s2ct","Drill Instructor Gerard (CSO)"],["buffclass22s3ct","Immortal Eric (CSO)"],["buffclass25s2ct","Pablo (CSO)"],["buffclass21s4ct","Roy (CSO)"]
+];
+const T_SKINS=!MODS ? [] : [
+  ["joker","Joker"],["gothloli","Gothloli"],["xiah","Xiah"],
+  ["jennifer","Jennifer"],["mary","Smile Mary"],["vector","Vector (RE)"],["alin","Pop Star Alin"],["ismael","Ismael"],["angelina","Angelina (CSO)"],["megatron","Megatron"],["buffclass25s4tr","Abia (CSO)"],["buffclass25s3tr","Blood Witch (CSO)"],["buffclass24s4tr","Guide Ritsuka (CSO)"],["buffclass23s3tr","Queen Ishmael (CSO)"],["buffclass20s4tr","Super Soldier Jennifer (CSO)"],["buffclasspirategirl","Transcendent Michaela (CSO)"],["buffclass19s1tr","Axion (CSO)"],["buffclass20s3tr","Boss David Black (CSO)"],["buffclass22s2tr","Kai (CSO)"],["buffclass21s1tr","Kyrix the Brave (CSO)"],["y20s1leechang","Lee Chang (CSO)"]
+];
+const KNIVES=[
+  ["default","Default Knife"],["butterfly","Butterfly Knife"],["karambit_ch","Karambit | Case Hardened"],
+  ["karambit_dp","Karambit | Doppler"],["karambit_ds","Karambit | Damascus Steel"],["wolverine","Wolverine Claws"],
+  ["karambit_lynx","Karambit (Lynx)"],["mc_diamond","Minecraft Diamond Sword"],["alien_bong","Alien Bong 👽"],["flutterby","Flutterby (Anime Butterfly)"],["oni_katana","Oni Katana (Valorant)"],["minds_eye","Mind's Eye (CoD BO6)"],["yoru_comb","Yoru Butterfly Comb (Valorant)"]
+];
+let lastResync=0;
+function resyncAll(){
+  const n=Date.now(); if(n-lastResync<2500) return; lastResync=n;
+  sendAuth(); sendKnife(); sendDm();
+  const skin = myTeam==="ct" ? (STATE.settings.ctSkin||"-") : (STATE.settings.tSkin||"-");
+  srvCmd("web_skin "+skin);
+}
+function sendAuth(){ if(STATE.token) srvCmd("web_auth "+STATE.token); }
+function sendKnife(){ if(!MODS) return; const k=STATE.settings.knife; srvCmd("web_knife "+(k&&k!=="default"?k:"-")); }
+async function selectKnife(id){
+  STATE.settings.knife = id==="default" ? "" : id;
+  $("inv-msg").style.color="#555"; $("inv-msg").textContent="Saving..."; invSaved(await persistSettings());
+  if(document.body.classList.contains("playing")) sendKnife();
+}
+function persistSettings(){
+  const s=STATE.settings;
+  return api("/api/settings","POST",{token:STATE.token,settings:{
+    chShape:s.chShape, chColor:s.chColor, chSize:s.chSize, chThick:s.chThick,
+    hudScale:s.hudScale, sens:s.sens||2.5, xh:s.xh||undefined, modelT:s.modelT||1, modelCT:s.modelCT||1, ctSkin:s.ctSkin||"", tSkin:s.tSkin||"", knife:s.knife||"", dm:s.dm||undefined, gfx:s.gfx||undefined
+  }});
+}
+function allItems(side){
+  if(side==="knife") return KNIVES.map(([id,label])=>({kind:"knife", id, label, img:`/weapons/knife_${id}.jpg`}));
+  const out=[];
+  for(const [num,label,img] of MODELS[side]) out.push({kind:"builtin", id:String(num), label, img:`/weapons/${img}.png`});
+  for(const [name,label] of (side==="t"?T_SKINS:CT_SKINS)) out.push({kind:"custom", id:name, label, img:`/weapons/skin_${name}.png`});
+  return out;
+}
+function equippedRef(side){
+  if(side==="knife") return {kind:"knife", id:STATE.settings.knife||"default"};
+  const skin = side==="t" ? (STATE.settings.tSkin||"") : (STATE.settings.ctSkin||"");
+  if(skin) return {kind:"custom", id:skin};
+  return {kind:"builtin", id:String(side==="t"?(STATE.settings.modelT||1):(STATE.settings.modelCT||1))};
+}
+function equippedItem(side){
+  const e=equippedRef(side), items=allItems(side);
+  return items.find(it=>it.kind===e.kind && it.id===e.id) || items[0];
+}
+function renderLoadout(){
+  for(const side of ["t","ct","knife"]){
+    const card=$("lo-"+side+"-card"); if(!card) continue;
+    const it=equippedItem(side);
+    card.innerHTML=`<img src="${it.img}" alt="" onerror="this.style.visibility='hidden'"><div class="lo-cap"><span>${it.label}</span></div>`;
+  }
+}
+function invSaved(r){ $("inv-msg").style.color=(r&&r.ok)?"#060":"#c00"; $("inv-msg").textContent=(r&&r.ok)?"✓ Saved — applied when you join":"could not be saved"; }
+async function selectModel(side,num){
+  if(side==="t"){ STATE.settings.modelT=+num; STATE.settings.tSkin=""; } else { STATE.settings.modelCT=+num; STATE.settings.ctSkin=""; }
+  $("inv-msg").style.color="#555"; $("inv-msg").textContent="Saving..."; invSaved(await persistSettings());
+  if(document.body.classList.contains("playing") && myTeam===side) srvCmd("web_skin -");
+}
+async function selectSkin(side,name){
+  if(side==="t") STATE.settings.tSkin=name; else STATE.settings.ctSkin=name;
+  $("inv-msg").style.color="#555"; $("inv-msg").textContent="Saving..."; invSaved(await persistSettings());
+  if(document.body.classList.contains("playing") && myTeam===side) srvCmd("web_skin "+name);
+}
+function openGallery(side){
+  $("sg-title").textContent= side==="knife" ? "🔪 CHOOSE KNIFE" : (side==="t"?"🔴 TERRORIST":"🔵 COUNTER")+" — CHOOSE LOOK";
+  const grid=$("sg-grid"); grid.innerHTML="";
+  const eq=equippedRef(side);
+  for(const it of allItems(side)){
+    const sel = it.kind===eq.kind && it.id===eq.id;
+    const c=document.createElement("div"); c.className="sg-card"+(sel?" sel":"");
+    c.innerHTML=`<div class="sg-ico"><img loading="lazy" src="${it.img}" alt="" onerror="this.style.visibility='hidden'"></div><div class="sg-name">${it.label}</div>`;
+    c.onclick=()=>equipItem(side,it);
+    grid.appendChild(c);
+  }
+  $("skingallery").classList.add("on");
+}
+function closeGallery(){ $("skingallery").classList.remove("on"); }
+async function equipItem(side,it){
+  if(it.kind==="knife") await selectKnife(it.id); else if(it.kind==="builtin") await selectModel(side,it.id); else await selectSkin(side,it.id);
+  renderLoadout(); closeGallery();
+}
+function openInv(){ show($("invwin"),true); renderLoadout(); }
+$("sm-inv").onclick=()=>{ show($("startmenu"),false); openInv(); };
+$("desk-inv").onclick=openInv; $("desk-inv").ondblclick=openInv;
+$("inv-close").onclick=()=>show($("invwin"),false);
+$("inv-min").onclick=()=>show($("invwin"),false);
+$("inv-back").onclick=()=>show($("invwin"),false);
+$("lo-t").onclick=()=>openGallery("t");
+$("lo-ct").onclick=()=>openGallery("ct");
+$("lo-knife").onclick=()=>openGallery("knife");
+$("sg-close").onclick=closeGallery;
+document.addEventListener("keydown",e=>{ if(e.key==="Escape" && $("skingallery").classList.contains("on")){ e.stopPropagation(); closeGallery(); } },true);
+
+function pct(a,b){ return b>0 ? Math.round(a/b*100)+"%" : "0%"; }
+function kd(k,d){ return d>0 ? (k/d).toFixed(2) : (k>0?k.toFixed(2):"0.00"); }
+
+function rankBadge(p){
+  const k=p.kills|0, d=p.deaths|0, kdv=d>0?k/d:k;
+  if(k<10) return ["Rookie","#8a8f98"];
+  if(kdv<0.6) return ["Silver","#9aa7b5"];
+  if(kdv<0.9) return ["Gold Nova","#d4a017"];
+  if(kdv<1.2) return ["Master Guardian","#2f7dd1"];
+  if(kdv<1.6) return ["Legendary Eagle","#7b4bd1"];
+  if(kdv<2.2) return ["Supreme","#c0392b"];
+  return ["Global Elite","#e67e22"];
+}
+function showRankProfile(p,i){
+  const b=rankBadge(p), box=$("rank-prof"); box.replaceChildren();
+  const h=document.createElement("div"); h.style.cssText="font-weight:bold;font-size:14px;margin-bottom:6px";
+  h.textContent="#"+(i+1)+"  "+(p.name||"?")+"  ";
+  const bd=document.createElement("span"); bd.className="rank-badge"; bd.style.background=b[1]; bd.textContent=b[0]; h.appendChild(bd);
+  box.appendChild(h);
+  const rows=[["Kill",p.kills|0],["Deaths",p.deaths|0],["K/D",kd(p.kills,p.deaths)],["Headshot",(p.hs|0)+" ("+pct(p.hs,p.kills)+")"],
+              ["Hits",p.hits|0],["Total damage",p.dmg|0],["Damage per kill",p.kills>0?Math.round((p.dmg|0)/p.kills):0]];
+  for(const [a,v] of rows){ const r=document.createElement("div"); r.textContent=a+": "+v; box.appendChild(r); }
+  box.style.display="block";
+}
+async function loadRank(){
+  const box=$("rank-body"); box.textContent="Loading…";
+  const r=await api("/api/rank?token="+encodeURIComponent(STATE.token));
+  if(!r||!r.ok){ box.textContent=(r&&r.error)?r.error:"could not be loaded"; return; }
+  if(!r.rank||!r.rank.length){ box.innerHTML="<p style='color:#777'>No stats yet — play a bit and they will show up here 🙂</p>"; return; }
+  const medal=i=>i===0?"🥇":i===1?"🥈":i===2?"🥉":("#"+(i+1));
+  const hasShots=r.rank.some(p=>p.shots>0);
+  let h=`<table class="rank-tbl"><tr><th>#</th><th>Player</th><th>Rank</th><th>Kill</th><th>Death</th><th>K/D</th><th>HS%</th><th>${hasShots?"Hit%":"Hits"}</th><th>Damage</th></tr>`;
+  r.rank.forEach((p,i)=>{
+    const nm=(p.name||"?").replace(/[<&]/g,c=>c==="<"?"&lt;":"&amp;");
+    const me=p.name===STATE.username;
+    const bd=rankBadge(p);
+    h+=`<tr class="click" data-i="${i}"${me?' style="background:#fff6cc"':""}><td class="medal">${medal(i)}</td><td class="nm">${nm}${me?" ⬅":""}</td>`+
+       `<td><span class="rank-badge" style="background:${bd[1]}">${bd[0]}</span></td>`+
+       `<td>${p.kills|0}</td><td>${p.deaths|0}</td><td>${kd(p.kills,p.deaths)}</td>`+
+       `<td>${pct(p.hs,p.kills)}</td><td>${hasShots?pct(p.hits,p.shots):(p.hits|0)}</td><td>${p.dmg|0}</td></tr>`;
+  });
+  box.innerHTML=h+"</table><div id=\"rank-prof\"></div>";
+  box.querySelectorAll("tr.click").forEach(tr=>tr.onclick=()=>showRankProfile(r.rank[+tr.dataset.i],+tr.dataset.i));
+}
+function openRank(){ show($("rankwin"),true); loadRank(); }
+$("sm-rank").onclick=()=>{ show($("startmenu"),false); openRank(); };
+$("desk-rank").onclick=openRank; $("desk-rank").ondblclick=openRank;
+$("rank-close").onclick=()=>show($("rankwin"),false);
+$("rank-min").onclick=()=>show($("rankwin"),false);
+$("rank-refresh").onclick=loadRank;
+
+const XH_DICT="ABCDEFGHJKLMNOPQRSTUVWXYZabcdefhijkmnopqrstuvwxyz23456789";
+function xhCharsToBytes(chars,n){
+  let big=0n; const r=[...chars].reverse();
+  for(const ch of r){ const i=XH_DICT.indexOf(ch); if(i<0) throw new Error("invalid character"); big=big*57n+BigInt(i); }
+  const hex=big.toString(16).padStart(n*2,"0"); if(hex.length>n*2) throw new Error("invalid code");
+  const b=[]; for(let i=0;i<hex.length;i+=2) b.push(parseInt(hex.slice(i,i+2),16)); return b;
+}
+function xhCheck(b){ let s=0; for(let i=1;i<b.length;i++) s+=b[i]; if(b[0]!==s%256) throw new Error("corrupted code (checksum)"); }
+const i8=v=>(v<<24)>>24;
+function xhPixel(b){
+  const bits=b[10]|(b[11]<<8)|(b[12]<<16)|(b[13]<<24);
+  return { style:b[2]&0xf, centerDotEnabled:(b[2]&0x40)===0x40, tStyleEnabled:(b[2]&0x80)===0x80,
+    red:b[3],green:b[4],blue:b[5],alpha:b[6],gap:b[7],length:b[8],thickness:(bits>>23)&0x1f,
+    screenHeight:b[14]|(b[15]<<8) };
+}
+function decodeXhCode(code){
+  code=String(code||"").trim().replace(/\s+/g,"");
+  if(/^CSGO(-?[A-Za-z0-9]{5}){5}$/.test(code)){
+    const b=xhCharsToBytes(code.replace(/CSGO|-/g,""),18); xhCheck(b);
+    if(b[1]===1) return { format:"legacy-v1", gap:i8(b[2])/10, outline:b[3]/2, red:b[4],green:b[5],blue:b[6],alpha:b[7],
+      color:b[10]&7, outlineEnabled:(b[10]&8)===8, thickness:b[12]/10,
+      centerDotEnabled:((b[13]>>4)&1)===1, alphaEnabled:((b[13]>>4)&4)===4, tStyleEnabled:((b[13]>>4)&8)===8,
+      style:(b[13]&0xf)>>1, length:b[14]/10 };
+    if(b[1]===3) return { format:"legacy-v3", ...xhPixel(b), outlineEnabled:(b[2]&0x20)===0x20 };
+    if(b[1]===4) return { format:"legacy-v4", ...xhPixel(b), outlineMode:(b[13]>>4)&3 };
+    throw new Error("unsupported code version");
+  }
+  if(/^CS[A-Za-z0-9]{44}$/.test(code)){
+    const b=xhCharsToBytes(code.slice(2),32); xhCheck(b);
+    if(b[1]!==1) throw new Error("unsupported code version");
+    const sh=b[2]|(b[3]<<8); if(!sh) throw new Error("invalid code");
+    return { format:"cs2-v1", style:Math.min(b[4]&0x1f,9), centerDotEnabled:(b[4]&0x40)===0x40, tStyleEnabled:(b[4]&0x80)===0x80,
+      outlineMode:Math.min(b[13]>>>6,2), red:b[5],green:b[6],blue:b[7],alpha:b[8],
+      gap:Math.max(-3840,Math.min(3840,((b[14]|(b[15]<<8))<<16)>>16)), length:b[16], thickness:Math.min(b[13]&0x3f,32),
+      screenHeight:Math.max(sh,240) };
+  }
+  throw new Error("code not recognised (expected CSGO-xxxxx-… or CS…)");
+}
+const XH_PRESET_COLORS=[[250,50,50],[50,250,50],[250,250,50],[50,50,250],[50,250,250]];
+function xhFromCode(c){
+  const hex=(r,g,b)=>"#"+[r,g,b].map(v=>v.toString(16).padStart(2,"0")).join("");
+  const dyn=[0,2,3,5].includes(c.style)?1:0;
+  let rgb=[c.red,c.green,c.blue];
+  if(c.format==="legacy-v1"){
+    if(c.color!==5 && XH_PRESET_COLORS[c.color]) rgb=XH_PRESET_COLORS[c.color];
+    return { mode:"adv", color:hex(...rgb), alpha:c.alphaEnabled?c.alpha:255,
+      size:c.length, thick:c.thickness, gap:c.gap, pad:c.outlineEnabled?Math.max(1,Math.round(c.outline)):0,
+      dot:c.centerDotEnabled?1:0, t:c.tStyleEnabled?1:0, dyn };
+  }
+  const f=480/(c.screenHeight||1080);
+  const pad=c.format==="legacy-v3"?(c.outlineEnabled?1:0):(c.outlineMode||0);
+  return { mode:"adv", color:hex(...rgb), alpha:c.alpha||255,
+    size:+(c.length*f).toFixed(2), thick:+(c.thickness*f).toFixed(2), gap:+(c.gap*f-4).toFixed(2), pad,
+    dot:c.centerDotEnabled?1:0, t:c.tStyleEnabled?1:0, dyn };
+}
+xhBuild();
+$("sm-xh").onclick=()=>{ show($("startmenu"),false); openXh(); };
+$("desk-xh").onclick=openXh; $("desk-xh").ondblclick=openXh;
+$("xh-close").onclick=closeXh; $("xh-min").onclick=closeXh;
+$("open-xh").onclick=()=>{ show($("setwin"),false); openXh(); };
+
+let toastT=null;
+function fsToast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove("on"),3000); }
+function toggleFS(){
+  try{
+    const el=document.documentElement;
+    if(!document.fullscreenElement && !document.webkitFullscreenElement){
+      (el.requestFullscreen||el.webkitRequestFullscreen||el.msRequestFullscreen).call(el);
+    } else {
+      (document.exitFullscreen||document.webkitExitFullscreen||document.msExitFullscreen).call(document);
+    }
+  }catch(_){}
+}
+$("fsbtn").onclick=toggleFS;
+document.addEventListener("fullscreenchange",()=>{
+  const kb=navigator.keyboard;
+  if(document.fullscreenElement){
+    if(kb&&kb.lock&&window.isSecureContext){ kb.lock().then(()=>fsToast("Hold ESC to leave fullscreen")).catch(()=>{}); }
+    else if(location.protocol!=="https:"){ fsToast("Open the site over HTTPS to keep ESC inside the game in fullscreen."); }
+  } else { try{ kb&&kb.unlock&&kb.unlock(); }catch(_){} }
+});
+function fsToTaskbar(){ const b=$("fsbtn"), t=$("taskbar"); if(b.parentElement!==t) t.insertBefore(b,$("systray")); }
+function fsToCorner(){ const b=$("fsbtn"); if(b.parentElement!==document.body) document.body.insertBefore(b,document.body.firstChild.nextSibling); }
+fsToTaskbar();
+$("play-button").addEventListener("click",fsToCorner);
+document.addEventListener("fullscreenchange",()=>{ $("fsbtn").textContent=document.fullscreenElement?"🗗":"⛶"; });
+document.addEventListener("webkitfullscreenchange",()=>{ $("fsbtn").textContent=document.webkitFullscreenElement?"🗗":"⛶"; });
+
+function openRecycle(){ show($("recyclewin"),true); }
+
+const fmtMB=b=>(b/1048576).toFixed(0)+" MB";
+function sysCacheMeta(){
+  return new Promise(res=>{ try{
+    const r=indexedDB.open("cs16cache",1);
+    r.onupgradeneeded=()=>{ try{ r.result.createObjectStore("files"); }catch(_){} };
+    r.onsuccess=()=>{ const db=r.result; try{ const q=db.transaction("files","readonly").objectStore("files").get("gamefiles.zip:meta");
+      q.onsuccess=()=>{ res(q.result||null); db.close(); }; q.onerror=()=>{ res(null); db.close(); }; }catch(_){ res(null); db.close(); } };
+    r.onerror=()=>res(null);
+  }catch(_){ res(null); } });
+}
+async function sysPing(){
+  const t=[]; for(let i=0;i<3;i++){ const a=performance.now(); try{ await fetch("/favicon-32x32.png?p="+Date.now()+i,{cache:"no-store"}); t.push(performance.now()-a); }catch(_){ return null; } }
+  return Math.round(Math.min(...t));
+}
+function sysWebGL(){ try{ const c=document.createElement("canvas"); const g=c.getContext("webgl2")||c.getContext("webgl"); if(!g) return null;
+  const ext=g.getExtension("WEBGL_debug_renderer_info"); return (g instanceof WebGL2RenderingContext?"WebGL2":"WebGL1")+(ext?" · "+g.getParameter(ext.UNMASKED_RENDERER_WEBGL):""); }catch(_){ return null; } }
+async function loadSys(){
+  const tb=$("sys-tbl"); tb.innerHTML="<tr><td>Status</td><td>measuring…</td></tr>";
+  const row=(k,v)=>`<tr><td>${k}</td><td>${v}</td></tr>`;
+  const [ping,meta,head,authOk]=await Promise.all([
+    sysPing(), sysCacheMeta(),
+    fetch("gamefiles.zip",{method:"HEAD",cache:"no-store"}).then(r=>parseInt(r.headers.get("Content-Length")||"0",10)).catch(()=>0),
+    api("/api/me?token="+encodeURIComponent(STATE.token||"")).then(r=>!!(r&&r.ok)).catch(()=>false)
+  ]);
+  let cache;
+  if(meta&&meta.size){ cache = (!head||head===meta.size) ? `<span class="sys-ok">✓ cached, up to date (${fmtMB(meta.size)})</span>` : `<span class="sys-warn">⚠ outdated — Play downloads the new files (${fmtMB(head)})</span>`; }
+  else cache=`<span class="sys-warn">not cached — the first Play downloads ${head?fmtMB(head):"~300 MB"}</span>`;
+  const pingTxt = ping==null?`<span class="sys-bad">unreachable</span>`:`<span class="${ping<60?"sys-ok":ping<150?"sys-warn":"sys-bad"}">${ping} ms</span>`;
+  const gl=sysWebGL();
+  let quota=""; try{ const est=await navigator.storage.estimate(); quota=`${fmtMB(est.usage||0)} used / ${fmtMB(est.quota||0)}`; }catch(_){ quota="bilinmiyor"; }
+  tb.innerHTML=
+    row("User", (STATE.username||"?").replace(/</g,"&lt;")+(STATE.is_admin?" 🛡":"")) +
+    row("Sunucu", `${location.hostname} · ${authOk?'<span class="sys-ok">account server online</span>':'<span class="sys-bad">account server unreachable</span>'}`) +
+    row("Latency (web)", pingTxt) +
+    row("Game files", cache) +
+    row("Browser storage", quota) +
+    row("Graphics", gl?gl.replace(/</g,"&lt;"):'<span class="sys-bad">No WebGL — the game cannot run</span>') +
+    row("Ekran", `${screen.width}×${screen.height} · window ${innerWidth}×${innerHeight}`) +
+    row("CPU / RAM", `${navigator.hardwareConcurrency||"?"} cores${navigator.deviceMemory?" · ~"+navigator.deviceMemory+" GB":""}`);
+}
+function openSys(){ show($("syswin"),true); loadSys(); }
+$("desk-mycomputer").onclick=openSys; $("desk-mycomputer").ondblclick=openSys;
+$("sys-close").onclick=()=>show($("syswin"),false);
+$("sys-min").onclick=()=>show($("syswin"),false);
+$("sys-refresh").onclick=loadSys;
+$("sys-clear").onclick=()=>{
+  if(!confirm("Clear the game cache? The next Play downloads ~300 MB again.")) return;
+  try{ const r=indexedDB.deleteDatabase("cs16cache"); r.onsuccess=r.onerror=r.onblocked=()=>{ $("sys-msg").textContent="Cache cleared."; loadSys(); }; }catch(_){}
+};
+$("desk-recycle").onclick=openRecycle; $("desk-recycle").ondblclick=openRecycle;
+$("rec-close").onclick=()=>show($("recyclewin"),false);
+$("rec-min").onclick=()=>show($("recyclewin"),false);
+
+(async()=>{
+  let tok=null; try{ tok=localStorage.getItem("cs16token"); }catch(_){}
+  if(tok){
+    const r=await api(`/api/me?token=${encodeURIComponent(tok)}`);
+    if(r.ok){ gateEnter({token:tok,username:r.username,is_admin:r.is_admin,settings:r.settings,must_change:r.must_change}); return; }
+  }
+  drawCross();
+})();
+</script>
+</body>
+</html>

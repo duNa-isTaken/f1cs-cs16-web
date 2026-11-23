@@ -1,0 +1,13 @@
+# generated / downloaded - never commit game files or third-party assets
+/engine/csjs-core/
+/build/
+/dist/
+/gamedata/
+/gamedata-web/
+/mods-assets/
+/web/weapons/
+/web/*.png
+/web/gamefiles.zip
+/deploy/.env
+*.amxx
+__pycache__/

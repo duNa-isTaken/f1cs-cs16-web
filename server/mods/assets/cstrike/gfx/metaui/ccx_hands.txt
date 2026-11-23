@@ -1,0 +1,29 @@
+// CSO arms per player model: <model> <hand index> [m]
+// female set (models/ccx/v_*_female.mdl): index = position in FEMALE_HANDS of tools/models/build_arms.sh
+// male set (v_*_male.mdl, lines ending with m): index = position in MALE_HANDS
+// female models that are not listed use hand 0 (generic CSO female arms)
+angelina 1
+sakura 2
+gothloli 3
+xiah 4
+buffclass25s4tr 5
+buffclass19s1ct 6
+buffclass25s3tr 7
+buffclass23s2ct 8
+buffclass24s2ct 9
+buffclass25s4ct 10
+buffclass24s4tr 11
+buffclass23s3tr 3
+buffclasslycan 12
+buffclass20s4tr 13
+buffclasspirategirl 14
+buffclass24s1ct 15
+buffclass19s1tr 1 m
+buffclass20s3tr 2 m
+buffclass20s2ct 3 m
+buffclass22s3ct 4 m
+buffclass22s2tr 5 m
+buffclass21s1tr 6 m
+y20s1leechang 7 m
+buffclass25s2ct 8 m
+buffclass21s4ct 9 m

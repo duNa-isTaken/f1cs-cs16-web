@@ -1,0 +1,49 @@
+# F1CS - plain setup: Windows XP style web shell + accounts + Counter-Strike 1.6 (no gameplay mods).
+# Build first: engine/build.sh, then prepare game files (docs/setup.md). Start: docker compose up -d
+# With the mod pack: docker compose -f docker-compose.yml -f docker-compose.mods.yml up -d
+name: f1cs
+services:
+  server:
+    image: csjs-public-server
+    platform: linux/amd64
+    restart: unless-stopped
+    command: ["+hostname", "${SERVER_NAME:-CS 1.6 Web}", "+maxplayers", "${MAXPLAYERS:-16}", "+map", "${START_MAP:-de_dust2}"]
+    volumes:
+      - ../gamedata:/data:ro                                                  # CSJS `make assets` output (game-data)
+      - ./server/server.cfg:/csjs/cstrike/server.cfg:ro
+      - ./server/f1cs.cfg:/csjs/cstrike/addons/amxmodx/configs/f1cs.cfg:ro
+      - ./server/plugins-core.ini:/csjs/cstrike/addons/amxmodx/configs/plugins.ini:ro
+      - ../build/plugins/f1cs_auth.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_auth.amxx:ro
+      - ../build/plugins/f1cs_webmenu.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_webmenu.amxx:ro
+      - ../build/plugins/f1cs_admin.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_admin.amxx:ro
+      - ../build/plugins/f1cs_netfix.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_netfix.amxx:ro
+      - amxdata:/csjs/cstrike/addons/amxmodx/data                             # players.json etc. (shared with auth)
+
+  auth:
+    image: python:3.12-slim
+    restart: unless-stopped
+    command: ["python3", "/app/authserver.py"]
+    environment:
+      AUTH_DB: /db/auth.db
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_INIT_PASS: ${ADMIN_INIT_PASS:-}
+    volumes:
+      - ../auth/authserver.py:/app/authserver.py:ro
+      - authdb:/db
+      - amxdata:/gamedata:ro
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../web:/srv/web:ro                                                    # index.html, config.js, weapons/, icons
+      - ../dist/web/f1cs:/srv/f1cs:ro                                         # engine/build.sh output
+      - ../gamedata-web/gamefiles.zip:/srv/gamefiles.zip:ro                   # CSJS valve.zip (see docs/setup.md)
+    depends_on: [server, auth]
+
+volumes:
+  amxdata:
+  authdb:

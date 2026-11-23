@@ -1,0 +1,2141 @@
+diff --git a/.gitignore b/.gitignore
+index 7682872..77e5e8e 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -13,3 +13,4 @@ __pycache__/
+ 
+ website/public/valve.zip
+ server/local/
++.pnpm-store/
+diff --git a/game/client/src/browser-menu.ts b/game/client/src/browser-menu.ts
+index 56f29a3..196a086 100644
+--- a/game/client/src/browser-menu.ts
++++ b/game/client/src/browser-menu.ts
+@@ -87,7 +87,9 @@ export function createBrowserMenu(canvas: HTMLCanvasElement, engine: MenuEngine,
+   function pointerLockChanged() {
+     const locked = document.pointerLockElement === canvas;
+     // Chrome can consume Escape to release pointer lock before the game sees it.
+-    if (capturedPointer && !locked) engine.action("open");
++    // F1CS: host page overlays (team/buy/admin) release the pointer on purpose; do not open the menu then.
++    const hostRelease = ((globalThis as { __f1csNoMenuUntil?: number }).__f1csNoMenuUntil ?? 0) > performance.now();
++    if (capturedPointer && !locked && !hostRelease) engine.action("open");
+     capturedPointer = locked;
+   }
+   document?.addEventListener("pointerlockchange", pointerLockChanged);
+diff --git a/game/client/src/client.ts b/game/client/src/client.ts
+index 1d6aabe..beb80a4 100644
+--- a/game/client/src/client.ts
++++ b/game/client/src/client.ts
+@@ -1193,6 +1193,12 @@ export class CSClient {
+     return !this.#disposed && (this.#bridge?.connected ?? false);
+   }
+ 
++  /** F1CS: queue a console command (same as typing it into the game console). */
++  command(text: string): void {
++    if (this.#disposed || this.#engineStopped) return;
++    this.#runtime.ccall("Cbuf_AddText", null, ["string"], [text.replace(/[\r\n]+/g, " ") + "\n"]);
++  }
++
+   get disconnected(): boolean {
+     return this.#disposed || !this.#bridge?.connected;
+   }
+@@ -1303,7 +1309,16 @@ export async function createCSClient(options: CSClientOptions): Promise<CSClient
+   let csClient: CSClient | undefined;
+   const browserMenu = createBrowserMenu(options.canvas, {
+     filesystem: () => module?.FS,
+-    action: action => { module?.ccall("CSJS_MenuAction", "string", ["string"], [action]); },
++    action: action => {
++      // F1CS: "Change Team" opens the host page's team overlay instead of the engine's text menu.
++      const hostTeam = (globalThis as { __f1csTeamMenu?: () => void }).__f1csTeamMenu;
++      if (action === "team" && hostTeam) {
++        module?.ccall("CSJS_MenuAction", "string", ["string"], ["resume"]);
++        hostTeam();
++        return;
++      }
++      module?.ccall("CSJS_MenuAction", "string", ["string"], [action]);
++    },
+     setting: (name, value = "") =>
+       module?.ccall("CSJS_MenuSetting", "string", ["string", "string"], [name, value]) ?? "",
+     binding: (action, command, key = "") =>
+@@ -1335,6 +1350,7 @@ export async function createCSClient(options: CSClientOptions): Promise<CSClient
+       canvas: options.canvas,
+       noInitialRun: true,
+       wasmBinary: engine,
++      onMapResources: options.onMapResources,
+       onConsoleVisibility: visible => {
+         const handled = browserConsole.show(visible);
+         if (handled) browserMenu.consoleVisibility(visible);
+@@ -1381,7 +1397,7 @@ export async function createCSClient(options: CSClientOptions): Promise<CSClient
+     });
+ 
+     report({ phase: "preparing-filesystem", loadedBytes: 0, totalBytes: 0 });
+-    const persistent = await preparePersistence(module, options);
++    const persistent = await preparePersistence(module, options, !options.prepareFiles);
+     let cacheWritable = persistent;
+     const persistAssets = async () => {
+       if (!cacheWritable) return;
+@@ -1391,14 +1407,18 @@ export async function createCSClient(options: CSClientOptions): Promise<CSClient
+         options.onConsole?.("error", `Game files could not be cached (${normalizeError(error).message}); continuing with game files in memory.`);
+       }
+     };
+-    assets = new GameAssets(
+-      module.FS,
+-      browserUrl(options.runtime?.assetArchiveUrl ?? "/valve.zip?v=2"),
+-      report,
+-      persistAssets,
+-    );
+-    options.signal?.throwIfAborted();
+-    await assets.ensure();
++    if (options.prepareFiles) {
++      await options.prepareFiles(module.FS, report);
++    } else {
++      assets = new GameAssets(
++        module.FS,
++        browserUrl(options.runtime?.assetArchiveUrl ?? "/valve.zip?v=2"),
++        report,
++        persistAssets,
++      );
++      options.signal?.throwIfAborted();
++      await assets.ensure();
++    }
+ 
+     writeStartupConfig(module.FS);
+     module.FS.writeFile("/rodir/filesystem_stdio.so", new Uint8Array(filesystem));
+diff --git a/game/client/src/persistence.ts b/game/client/src/persistence.ts
+index 37ebe32..751ca12 100644
+--- a/game/client/src/persistence.ts
++++ b/game/client/src/persistence.ts
+@@ -74,6 +74,7 @@ async function restoreMount(module: XashModule, onConsole: CSClientOptions["onCo
+ export async function preparePersistence(
+   module: XashModule,
+   options: CSClientOptions,
++  persistAssets = true,
+ ): Promise<boolean> {
+   module.FS.mkdirTree(PERSISTENT_ROOT);
+   module.FS.mkdirTree(USER_ROOT);
+@@ -90,8 +91,11 @@ export async function preparePersistence(
+   const userRestored = await restoreMount(module, options.onConsole);
+   const idbfsMount = (userMount as { mount?: unknown }).mount;
+   if (userRestored && idbfsMount) userMounts.set(module, { backend: idbfs, mount: idbfsMount });
+-  module.FS.mount(idbfs, { autoPersist: false }, PERSISTENT_ROOT);
+-  const assetsRestored = await restoreMount(module, options.onConsole);
++  let assetsRestored = true;
++  if (persistAssets) {
++    module.FS.mount(idbfs, { autoPersist: false }, PERSISTENT_ROOT);
++    assetsRestored = await restoreMount(module, options.onConsole);
++  }
+   if (!userRestored || !assetsRestored) return false;
+ 
+   // Migrate configs written by releases that used /rodir as both the asset and
+diff --git a/game/client/src/runtime/xash.d.ts b/game/client/src/runtime/xash.d.ts
+index 59bc026..f9972d9 100644
+--- a/game/client/src/runtime/xash.d.ts
++++ b/game/client/src/runtime/xash.d.ts
+@@ -9,6 +9,7 @@ export interface XashModule {
+   _Host_WriteOpenGLConfig(): void;
+   _Host_WriteVideoConfig(): void;
+   ccall(name: string, returnType: "string", argumentTypes: string[], args: string[]): string;
++  ccall(name: string, returnType: null, argumentTypes: string[], args: string[]): void;
+   callMain(arguments_: string[]): void;
+   precompileLibraries(paths: string[]): Promise<void>;
+   shutdown(): void;
+diff --git a/game/client/src/types.ts b/game/client/src/types.ts
+index 848c633..fe1cd2d 100644
+--- a/game/client/src/types.ts
++++ b/game/client/src/types.ts
+@@ -37,6 +37,14 @@ export interface CSClientOptions {
+   runtime?: CSRuntimeOptions;
+   /** Enabled by default. Set to false to keep all files in memory. */
+   persistence?: boolean;
++  /**
++   * F1CS: game files are provided by the host page instead of the single valve.zip.
++   * When set, /rodir stays in memory (only /persist uses IndexedDB) and this hook must
++   * write valve/ and cstrike/ under /rodir before the engine starts.
++   */
++  prepareFiles?: (filesystem: CSFileSystem, report: (progress: CSClientProgress) => void) => Promise<void>;
++  /** F1CS: harita yuklenirken motorun ihtiyac listesi; eksik dosyalari yazip resolve et (sonra motor WAD'lari yeniden tarar). */
++  onMapResources?: (map: string, resources: string[]) => Promise<void>;
+   additionalArguments?: readonly string[];
+   onProgress?: (progress: CSClientProgress) => void;
+   onReady?: (client: import("./client.js").CSClient) => void;
+diff --git a/game/cs16-client/cl_dll/StudioModelRenderer.cpp b/game/cs16-client/cl_dll/StudioModelRenderer.cpp
+index 69fdf44..22d618c 100644
+--- a/game/cs16-client/cl_dll/StudioModelRenderer.cpp
++++ b/game/cs16-client/cl_dll/StudioModelRenderer.cpp
+@@ -872,6 +872,19 @@ int CStudioModelRenderer::StudioDrawModel(int flags)
+ 	}
+ 
+ 	m_pRenderModel = m_pCurrentEntity->model;
++	struct BodyRestore { cl_entity_t *e; int old; bool on; ~BodyRestore() { if( on ) e->curstate.body = old; } } bodyRestore = { m_pCurrentEntity, 0, false };
++	if( gEngfuncs.GetViewModel() == m_pCurrentEntity )
++	{	// F1CS: kadin karakterde CSO (CCX) kadin kollu silah modeli (+ karaktere gore el = body)
++		int handBody = 0;
++		struct model_s *alt = gHUD.m_MetaUI.ViewmodelOverride( m_pRenderModel, &handBody );
++		if( alt )
++		{
++			gHUD.m_MetaUI.InspectCheck( m_pCurrentEntity, alt );	// modelde olmayan inceleme -> kodla inceleme
++			m_pRenderModel = alt;
++			bodyRestore.old = m_pCurrentEntity->curstate.body; bodyRestore.on = true;
++			m_pCurrentEntity->curstate.body = handBody;
++		}
++	}
+ 	m_pStudioHeader = (studiohdr_t *)IEngineStudio.Mod_Extradata(m_pRenderModel);
+ 
+ 	IEngineStudio.StudioSetHeader(m_pStudioHeader);
+@@ -946,7 +959,9 @@ int CStudioModelRenderer::StudioDrawModel(int flags)
+ 
+ 		IEngineStudio.StudioSetRemapColors(m_nTopColor, m_nBottomColor);
+ 
++		if( bIsViewModel ) gHUD.m_MetaUI.ViewmodelHands( m_pStudioHeader, m_pRenderModel, true );	// F1CS: karaktere gore eller
+ 		StudioRenderModel(dir);
++		if( bIsViewModel ) gHUD.m_MetaUI.ViewmodelHands( NULL, NULL, false );
+ 	}
+ 
+ 	if( bChangedRightHand )
+diff --git a/game/cs16-client/cl_dll/ammo.cpp b/game/cs16-client/cl_dll/ammo.cpp
+index fe413b1..56371d8 100644
+--- a/game/cs16-client/cl_dll/ammo.cpp
++++ b/game/cs16-client/cl_dll/ammo.cpp
+@@ -1084,6 +1084,8 @@ int CHudAmmo::Draw(float flTime)
+ 		return 0;
+ 
+ 	WEAPON *pw = m_pWeapon; // shorthand
++	if( gHUD.m_MetaUI.IsActive() )
++		return 1;	// F1CS: mermi sayilari MetaUI'de (silah menusu/gecmis yukarida cizildi)
+ 
+ 	// SPR_Draw Ammo
+ 	if ((pw->iAmmoType < 0) && (pw->iAmmo2Type < 0))
+diff --git a/game/cs16-client/cl_dll/battery.cpp b/game/cs16-client/cl_dll/battery.cpp
+index 71f79ee..2df1c6d 100644
+--- a/game/cs16-client/cl_dll/battery.cpp
++++ b/game/cs16-client/cl_dll/battery.cpp
+@@ -73,6 +73,8 @@ int CHudBattery::Draw( float flTime )
+ {
+ 	if( gHUD.m_iHideHUDDisplay & HIDEHUD_HEALTH )
+ 		return 1;
++	if( gHUD.m_MetaUI.IsActive() )
++		return 1;
+ 
+ 	if (!(gHUD.m_iWeaponBits & (1<<(WEAPON_SUIT)) ))
+ 		return 1;
+diff --git a/game/cs16-client/cl_dll/death.cpp b/game/cs16-client/cl_dll/death.cpp
+index d1347ef..cbe9b59 100644
+--- a/game/cs16-client/cl_dll/death.cpp
++++ b/game/cs16-client/cl_dll/death.cpp
+@@ -41,6 +41,7 @@ struct DeathNoticeItem {
+ 	float *KillerColor;
+ 	float *VictimColor;
+ 	int iHeadShotId;
++	bool bLocal;	// F1CS: olduren ya da olen sensin
+ };
+ 
+ #define MAX_DEATHNOTICES	4
+@@ -154,6 +155,19 @@ int CHudDeathNotice :: Draw( float flTime )
+ 			}
+ #endif
+ 
++			// F1CS MetaUI: satir arka plani
++			if( gHUD.m_MetaUI.IsActive() )
++			{
++				int bw = measureNotice(), pad = 6;
++				if( rgDeathNoticeList[i].bLocal )
++				{
++					FillRGBABlend( x - pad, y - 2, bw + pad * 2, rowHeight - 3, 120, 24, 22, 185 );
++					FillRGBABlend( x + bw + pad - 3, y - 2, 3, rowHeight - 3, 240, 70, 55, 255 );
++				}
++				else
++					FillRGBABlend( x - pad, y - 2, bw + pad * 2, rowHeight - 3, 8, 9, 12, 150 );
++			}
++
+ 			if ( !rgDeathNoticeList[i].bSuicide )
+ 			{
+ 				// Draw killers name
+@@ -217,6 +231,7 @@ int CHudDeathNotice :: MsgFunc_DeathMsg( const char *pszName, int iSize, void *p
+ 	//if (gViewPort)
+ 	//	gViewPort->DeathMsg( killer, victim );
+ 	gHUD.m_Scoreboard.DeathMsg( killer, victim );
++	gHUD.m_MetaUI.OnDeathMsg( killer, victim, headshot, killedwith + 2 );	// F1CS kill duyurusu
+ 
+ 	gHUD.m_Spectator.DeathMessage(victim);
+ 	int i;
+@@ -291,6 +306,7 @@ int CHudDeathNotice :: MsgFunc_DeathMsg( const char *pszName, int iSize, void *p
+ 	}
+ 
+ 	rgDeathNoticeList[i].iHeadShotId = headshot;
++	rgDeathNoticeList[i].bLocal = killer_this_player || ( victim >= 1 && victim <= MAX_PLAYERS && g_PlayerInfoList[victim].thisplayer );
+ 
+ 	// Find the sprite in the list
+ 	int spr = gHUD.GetSpriteIndex( killedwith );
+diff --git a/game/cs16-client/cl_dll/health.cpp b/game/cs16-client/cl_dll/health.cpp
+index d6e78ae..c374782 100644
+--- a/game/cs16-client/cl_dll/health.cpp
++++ b/game/cs16-client/cl_dll/health.cpp
+@@ -258,7 +258,8 @@ int CHudHealth::Draw(float flTime)
+ {
+ 	if( !(gHUD.m_iHideHUDDisplay & HIDEHUD_HEALTH ) && !gEngfuncs.IsSpectateOnly() )
+ 	{
+-		DrawHealthBar( flTime );
++		if( !gHUD.m_MetaUI.IsActive() )
++			DrawHealthBar( flTime );
+ 		DrawDamage( flTime );
+ 		DrawPain( flTime );
+ 	}
+diff --git a/game/cs16-client/cl_dll/hud.cpp b/game/cs16-client/cl_dll/hud.cpp
+index e34fae5..d27eba5 100644
+--- a/game/cs16-client/cl_dll/hud.cpp
++++ b/game/cs16-client/cl_dll/hud.cpp
+@@ -404,6 +404,7 @@ void CHud :: Init( void )
+ 	m_StatusIcons.Init();
+ 	m_Radar.Init();
+ 	m_Scenario.Init();
++	m_MetaUI.Init();	// F1CS MetaUI
+ 
+ 	// chat, death notice, status bars and other
+ 	m_SayText.Init();
+diff --git a/game/cs16-client/cl_dll/hud.h b/game/cs16-client/cl_dll/hud.h
+index cb4dc52..fa76c49 100644
+--- a/game/cs16-client/cl_dll/hud.h
++++ b/game/cs16-client/cl_dll/hud.h
+@@ -154,6 +154,7 @@ struct HUDLIST {
+ //
+ class CHudAmmo: public CHudBase
+ {
++	friend class CHudMetaUI;
+ 	friend class WeaponsResource;
+ 	friend class HistoryResource;
+ 
+@@ -581,6 +582,7 @@ private:
+ //
+ class CHudBattery: public CHudBase
+ {
++	friend class CHudMetaUI;
+ public:
+ 	int Init( void );
+ 	int VidInit( void );
+@@ -759,6 +761,7 @@ private:
+ 
+ class CHudMoney : public CHudBase
+ {
++	friend class CHudMetaUI;
+ public:
+ 	int Init( void );
+ 	int VidInit( void );
+@@ -961,6 +964,100 @@ private:
+ //-----------------------------------------------------
+ //
+ 
++// F1CS: MetaUI (CSO tarzi) HUD — hud/metaui.cpp
++#define METAUI_CACHE 96
++#define METAUI_MAXHANDS 64
++#define METAUI_HANDCACHE 384
++#define METAUI_DMGNUM 16
++class CHudMetaUI: public CHudBase
++{
++public:
++	int Init( void );
++	int VidInit( void );
++	int Draw( float flTime );
++	void Reset( void );
++	bool IsActive( void );
++	void OnDeathMsg( int killer, int victim, int headshot, const char *weapon );
++	void OnRoundStart( void );
++	void ShowRibbon( const char *kind );
++	void Announce( const char *name );
++	int m_aStreak[MAX_PLAYERS + 1];
++	char m_szPtab[MAX_PLAYERS + 1];	// metaui_ptab: sunucudan rutbe/bot tablosu
++	void OnPtab( const char *t );
++	bool IsBotPlayer( int i );
++	int RankOf( int i );
++	void ViewmodelHands( void *studiohdr, struct model_s *mdl, bool apply );
++	struct model_s *ViewmodelOverride( struct model_s *mdl, int *body );
++	void InspectCheck( struct cl_entity_s *ent, struct model_s *alt );
++	void InspectView( const float *fwd, const float *right, const float *up );
++	bool m_bInsp; float m_flInspStart, m_flInspAnimTime; struct model_s *m_pInspModel;
++	struct { char model[32]; int hand; int male; } m_CcxHands[64]; int m_iCcxHands;
++	// isabet / hasar sayisi / killcam / skor tablosu
++	void OnHit( int dmg, int hs, int victim );
++	void OnKillerInfo( const int *v );
++	void OnMvp( const int *v );
++	void KillcamView( float *vieworg, float *viewangles, bool spectating );
++	float m_vKcEye[3]; bool m_bKcEye; float m_flKcDistNow;
++	int KillcamFov( int fov );
++	int DrawScoreboard( void );
++	struct HandInfo { char model[32]; int kind; int skin[3], outfit[3], glove[3]; };
++private:
++	void LoadHands( void );
++	const HandInfo *FindHands( const char *model );
++	int MakeHandTexture( const char *modelPath, const char *texName, const HandInfo *hi );
++	struct { char base[40]; struct model_s *mdl; bool tried; } m_CcxCache[80]; int m_iCcxCache;
++	HandInfo m_Hands[METAUI_MAXHANDS]; int m_iHands;
++	struct { char key[160]; int tex; } m_HandCache[METAUI_HANDCACHE]; int m_iHandCache;
++	struct { int *pindex; int orig; int *pw, *ph; int ow, oh; } m_Swapped[64]; int m_iSwapped;
++	struct { char name[24]; int tex, w, h; } m_CcxTex[96]; int m_iCcxTex;
++	int CcxBankTexture( const char *name, int *w, int *h );
++public:
++private:
++	int LoadTex( const char *path );
++	int CachedTex( const char *path );
++	void Quad( int tex, float x, float y, float w, float h, float u0, float v0, float u1, float v1,
++		float r, float g, float b, float a, int mode );
++	void Pic( int tex, float x, float y, float w, float h, float a, int mode = kRenderTransAlpha );
++	float Number( int value, float x, float y, float h, int align, float r, float g, float b, float a );
++	void Text( float x, float y, const char *s, int r, int g, int b, int center, float px );
++	void Box( float x, float y, float w, float h, int r, int g, int b, int a );
++	// radar
++	void DrawRadar( float k );
++	void LoadRadarForLevel( void );
++	void WorldToRadarPx( float wx, float wy, float &sx, float &sy );
++	void RadarIcon( const char *name, float cx, float cy, float half, float size, float a, bool clampEdge );
++	char m_szRadarMap[64];
++	int m_hRadarMap;
++	bool m_bRadarInfo;
++	float m_flRMinX, m_flRMaxX, m_flRMinY, m_flRMaxY;
++	struct { char letter; float x, y; } m_Sites[2];
++	int m_iSites;
++	float m_flRCx, m_flRCy, m_flRUnit, m_flRFwd[2], m_flRRight[2];
++	int m_hCharBg, m_hWeaponBg, m_hDollarBg, m_hDigits, m_hGlow;
++	int m_hCross, m_hSuit;
++	struct { char name[96]; int tex; } m_Cache[METAUI_CACHE];
++	int m_iCacheCount;
++	float m_flRibbonTime;
++	char m_szRibbonTex[96];
++	char m_szRibbonLabel[32];
++	int m_iStreak;
++	bool m_bAnyKillThisRound;
++	// isabet / hasar sayisi / killcam
++	void InitExtras( void );
++	void OnLocalKilled( int killer, int headshot, const char *weapon );
++	void Line( float x0, float y0, float x1, float y1, float th, float r, float g, float b, float a );
++	void DrawHitMarker( float k );
++	void DrawDamageNumbers( float k );
++	void DrawKillcam( float k );
++	void DrawMvp( float k );
++	struct { float time; int winner, id, kind, kills, dmg, hs, reason, team; char name[32], model[32]; } m_Mvp;
++	float m_flHitTime, m_flKillMarkTime; bool m_bHitHS;
++	struct DmgNum { float time; int dmg; bool hs; int victim; float pos[3]; float jx; } m_Dmg[METAUI_DMGNUM];
++	int m_iKcKiller; float m_flKcTime; bool m_bKcHS; char m_szKcWeapon[32];
++	bool m_bKcStart, m_bKcPos; float m_flKcStart[2]; float m_vKcPos[3]; float m_flKcDist;
++	struct { int killer, hp, armor, given, givenHits, taken, takenHits; float time; } m_KcInfo;
++};
++
+ class CHud
+ {
+ public:
+@@ -1090,6 +1187,7 @@ public:
+ 	CHudNVG         m_NVG;
+ 	CHudRadar       m_Radar;
+ 	CHudSpectatorGui m_SpectatorGui;
++	CHudMetaUI      m_MetaUI;
+ 	CHudScenario	m_Scenario;
+ 
+ 	// user messages
+diff --git a/game/cs16-client/cl_dll/hud/metaui.cpp b/game/cs16-client/cl_dll/hud/metaui.cpp
+new file mode 100644
+index 0000000..e60e937
+--- /dev/null
++++ b/game/cs16-client/cl_dll/hud/metaui.cpp
+@@ -0,0 +1,1589 @@
++/*
++metaui.cpp - F1CS: MetaUI (CSO / CSN:S tarzi) HUD
++Gorseller: MetaUI (GameBanana 669466, asdian) -> cstrike/gfx/metaui/...
++  hud/character_bg.tga, hud/weapon_bg.tga, hud/dollar_bg.tga, hud/num_white.tga (10 rakam yan yana)
++  portrait/<model>.tga (99x116), weapons/<isim>.tga (256x64), ribbon/<alarm>.tga + ribbon/alarm_bg.tga
++Cizim: tri API (gercek piksel). Olcek: ekran yuksekligi / 1080 * hud_metaui_scale.
++hud_metaui 0 -> eski CS HUD'u (can/zirh/para/mermi) geri gelir.
++*/
++#include <string.h>
++#include <stdio.h>
++#include "hud.h"
++#include "cl_util.h"
++#include "parsemsg.h"
++#include "triangleapi.h"
++#include "draw_util.h"
++#include "ammohistory.h"	// gWR (yedek mermi sayisi)
++#include <math.h>
++#include <stdlib.h>
++#include <strings.h>
++#include "com_model.h"
++#include "studio.h"
++#include "r_studioint.h"
++#include "pm_defs.h"
++#include "event_api.h"
++extern engine_studio_api_t IEngineStudio;
++#include "strl.h"
++
++#ifdef __EMSCRIPTEN__
++extern "C" float CSJS_SetHudDrawScale( float scale );
++#endif
++
++#define METAUI_PATH "gfx/metaui/"
++
++static cvar_t *hud_metaui;
++static cvar_t *hud_metaui_announce;
++static cvar_t *hud_metaui_scale;
++
++struct MetaRibbon { const char *tex; const char *label; };
++
++// sunucu (f1cs_assist eklentisi) "metaui_ribbon assist" gonderir -> duyuru
++static void __CmdMetaUIRibbon( void )
++{
++	gHUD.m_MetaUI.ShowRibbon( gEngfuncs.Cmd_Argv( 1 ) );
++}
++
++// sunucu (f1cs_rankbridge): "metaui_ptab <32 karakter>" i. karakter = oyuncu i: '-' yok, 'b'..'s' rutbe 1..18, 'B' bot.
++// userinfo yerine bu (oyuncu "setinfo" ile rutbe/BOT etiketini taklit edemesin).
++static void __CmdMetaUIPtab( void )
++{
++	gHUD.m_MetaUI.OnPtab( gEngfuncs.Cmd_Argv( 1 ) );
++}
++void CHudMetaUI::OnPtab( const char *t )
++{
++	memset( m_szPtab, 0, sizeof( m_szPtab ));
++	for( int i = 1; i <= MAX_PLAYERS && t && t[i - 1]; i++ ) m_szPtab[i] = t[i - 1];
++}
++bool CHudMetaUI::IsBotPlayer( int i )
++{
++	if( i < 1 || i > MAX_PLAYERS ) return false;
++	if( m_szPtab[i] == 'B' ) return true;
++	const char *isbot = gEngfuncs.PlayerInfo_ValueForKey( i, "*bot" );	// motorun yildizli anahtari: istemci degistiremez
++	return isbot && atoi( isbot ) > 0;
++}
++int CHudMetaUI::RankOf( int i )
++{
++	if( i < 1 || i > MAX_PLAYERS ) return 0;
++	char c = m_szPtab[i];
++	return ( c >= 'b' && c <= 's' ) ? c - 'a' : 0;
++}
++
++int CHudMetaUI::Init( void )
++{
++	hud_metaui       = CVAR_CREATE( "hud_metaui", "1", FCVAR_ARCHIVE );
++	hud_metaui_scale = CVAR_CREATE( "hud_metaui_scale", "1", FCVAR_ARCHIVE );
++	m_iFlags |= HUD_DRAW;
++	m_iCacheCount = 0;
++	m_flRibbonTime = 0.0f;
++	m_iStreak = 0;
++	m_bAnyKillThisRound = false;
++	gEngfuncs.pfnAddCommand( "metaui_ribbon", __CmdMetaUIRibbon );
++	gEngfuncs.pfnAddCommand( "metaui_ptab", __CmdMetaUIPtab );
++	InitExtras();
++	gHUD.AddHudElem( this );
++	return 1;
++}
++
++int CHudMetaUI::LoadTex( const char *path )
++{
++	return gRenderAPI.GL_LoadTexture( path, NULL, 0, TF_NOMIPMAP | TF_CLAMP );
++}
++
++int CHudMetaUI::VidInit( void )
++{
++	m_hCharBg   = LoadTex( METAUI_PATH "hud/character_bg.tga" );
++	m_hWeaponBg = LoadTex( METAUI_PATH "hud/weapon_bg.tga" );
++	m_hDollarBg = LoadTex( METAUI_PATH "hud/dollar_bg.tga" );
++	m_hDigits   = LoadTex( METAUI_PATH "hud/num_white.tga" );
++	m_hGlow     = LoadTex( METAUI_PATH "ribbon/alarm_bg.tga" );
++	m_iCacheCount = 0;	// isim -> doku onbellegi harita degisiminde yenilenir
++	m_szRadarMap[0] = 0;	// radar haritasi yeniden yuklensin
++	LoadHands();
++	m_iHandCache = 0;	// el dokulari harita degisiminde yeniden uretilir
++	m_iCcxCache = 0;	// CCX modelleri harita degisiminde yeniden aranir
++	m_iSwapped = 0;
++	m_hCross = gHUD.GetSpriteIndex( "cross" );
++	m_hSuit  = gHUD.GetSpriteIndex( "suit_full" );
++	return 1;
++}
++
++void CHudMetaUI::Reset( void )
++{
++	// ResetHUD = yeniden dogma: seri sayaci sifirlanir
++	m_iStreak = 0;
++	m_iKcKiller = 0;	// yeniden dogdu: killcam karti kapanir
++}
++
++void CHudMetaUI::OnRoundStart( void )
++{
++	memset( m_aStreak, 0, sizeof( m_aStreak ));
++	m_bAnyKillThisRound = false;
++	m_iStreak = 0;
++	m_iKcKiller = 0;
++}
++
++bool CHudMetaUI::IsActive( void )
++{
++	return hud_metaui && hud_metaui->value != 0.0f && m_hCharBg && m_hDigits;
++}
++
++// adla dokuyu bul/yukle (yoksa 0) — portre ve silah resimleri icin
++int CHudMetaUI::CachedTex( const char *path )
++{
++	for( int i = 0; i < m_iCacheCount; i++ )
++		if( !strcmp( m_Cache[i].name, path ) )
++			return m_Cache[i].tex;
++	int tex = LoadTex( path );
++	if( m_iCacheCount < METAUI_CACHE )
++	{
++		strlcpy( m_Cache[m_iCacheCount].name, path, sizeof( m_Cache[0].name ) );
++		m_Cache[m_iCacheCount].tex = tex;
++		m_iCacheCount++;
++	}
++	return tex;
++}
++
++// ---- cizim yardimcilari (gercek piksel) ----
++void CHudMetaUI::Quad( int tex, float x, float y, float w, float h, float u0, float v0, float u1, float v1,
++	float r, float g, float b, float a, int mode )
++{
++	if( !tex ) return;
++	gRenderAPI.GL_SelectTexture( 0 );
++	gRenderAPI.GL_Bind( 0, tex );
++	gEngfuncs.pTriAPI->RenderMode( mode );
++	gEngfuncs.pTriAPI->Color4f( r, g, b, a );
++	gEngfuncs.pTriAPI->Begin( TRI_QUADS );
++	gEngfuncs.pTriAPI->TexCoord2f( u0, v0 ); gEngfuncs.pTriAPI->Vertex3f( x, y, 0 );
++	gEngfuncs.pTriAPI->TexCoord2f( u0, v1 ); gEngfuncs.pTriAPI->Vertex3f( x, y + h, 0 );
++	gEngfuncs.pTriAPI->TexCoord2f( u1, v1 ); gEngfuncs.pTriAPI->Vertex3f( x + w, y + h, 0 );
++	gEngfuncs.pTriAPI->TexCoord2f( u1, v0 ); gEngfuncs.pTriAPI->Vertex3f( x + w, y, 0 );
++	gEngfuncs.pTriAPI->End();
++}
++
++void CHudMetaUI::Pic( int tex, float x, float y, float w, float h, float a, int mode )
++{
++	Quad( tex, x, y, w, h, 0, 0, 1, 1, 1, 1, 1, a, mode );
++}
++
++// beyaz rakam seridi (10 esit hucre). align: 0 sol, 1 sag (x = sag kenar). Genislik doner.
++float CHudMetaUI::Number( int value, float x, float y, float h, int align, float r, float g, float b, float a )
++{
++	char buf[16];
++	if( value < 0 ) value = 0;
++	snprintf( buf, sizeof( buf ), "%d", value );
++	int n = (int)strlen( buf );
++	float cw = h * ( 18.0f / 22.0f );		// hucre orani (180x22 serit)
++	float adv = cw * 0.86f;				// rakamlar arasi
++	float total = adv * ( n - 1 ) + cw;
++	if( align == 1 ) x -= total;
++	else if( align == 2 ) x -= total / 2;
++	for( int i = 0; i < n; i++ )
++	{
++		int d = buf[i] - '0';
++		Quad( m_hDigits, x + i * adv, y, cw, h, d / 10.0f, 0, ( d + 1 ) / 10.0f, 1, r, g, b, a, kRenderTransAlpha );
++	}
++	return total;
++}
++
++// sanal (hud_scale) koordinata cevirerek motor yazisi
++void CHudMetaUI::Text( float x, float y, const char *s, int r, int g, int b, int center, float px )
++{
++	float sc = gHUD.m_flScale > 0 ? gHUD.m_flScale : 1.0f;
++#ifdef __EMSCRIPTEN__
++	ScopedSmoothHudText smooth;
++	float prev = CSJS_SetHudDrawScale( 1.0f );
++	int mw = 0, mh = 0;
++	DrawUtils::ConsoleStringSize( "M", &mw, &mh );
++	float want = mh > 0 ? px / ( mh * sc ) : 1.0f;		// istenen gercek piksel yuksekligi
++	if( want < 0.4f ) want = 0.4f;
++	CSJS_SetHudDrawScale( want );
++#endif
++	int w = 0, h = 0;
++	DrawUtils::ConsoleStringSize( s, &w, &h );
++	int vx = (int)( x / sc ), vy = (int)( y / sc );
++	if( center == 1 ) vx -= w / 2;
++	else if( center == 2 ) vx -= w;		// saga yasli
++	DrawUtils::SetConsoleTextColor( (unsigned char)r, (unsigned char)g, (unsigned char)b );
++	DrawUtils::DrawConsoleString( vx, vy, s );
++#ifdef __EMSCRIPTEN__
++	CSJS_SetHudDrawScale( prev );
++#endif
++}
++
++void CHudMetaUI::Box( float x, float y, float w, float h, int r, int g, int b, int a )
++{
++	float sc = gHUD.m_flScale > 0 ? gHUD.m_flScale : 1.0f;
++	FillRGBABlend( (int)( x / sc ), (int)( y / sc ), (int)( w / sc + 0.5f ) ? (int)( w / sc + 0.5f ) : 1, (int)( h / sc + 0.5f ) ? (int)( h / sc + 0.5f ) : 1, r, g, b, a );
++}
++
++static const char *WeaponImage( const char *szName )
++{
++	static const char *map[][2] = {
++		{ "weapon_usp", "usp45" }, { "weapon_glock18", "glock18" }, { "weapon_deagle", "deserteagle" },
++		{ "weapon_elite", "elites" }, { "weapon_fiveseven", "fiveseven" }, { "weapon_p228", "p228" },
++		{ "weapon_mp5navy", "mp5" }, { "weapon_tmp", "tmp" }, { "weapon_mac10", "mac10" }, { "weapon_ump45", "ump45" },
++		{ "weapon_p90", "p90" }, { "weapon_m3", "m3" }, { "weapon_xm1014", "xm1014" }, { "weapon_ak47", "ak47" },
++		{ "weapon_m4a1", "m4a1" }, { "weapon_famas", "famas" }, { "weapon_galil", "galil" }, { "weapon_aug", "aug" },
++		{ "weapon_sg552", "sg552" }, { "weapon_scout", "scout" }, { "weapon_awp", "awp" }, { "weapon_g3sg1", "g3sg1" },
++		{ "weapon_sg550", "sg550" }, { "weapon_m249", "m249" }, { "weapon_hegrenade", "hegrenade" },
++		{ "weapon_flashbang", "flashbang" }, { "weapon_smokegrenade", "smokegrenade" }, { "weapon_shield", "shield" },
++	};
++	for( unsigned i = 0; i < sizeof( map ) / sizeof( map[0] ); i++ )
++		if( !strcmp( szName, map[i][0] ) ) return map[i][1];
++	return NULL;
++}
++
++static const char *SlotLabel( int slot )
++{
++	switch( slot ) {
++	case 0: return "PRIMARY";
++	case 1: return "SECONDARY";
++	case 2: return "MELEE";
++	case 3: return "GRENADE";
++	case 4: return "C4";
++	}
++	return "";
++}
++
++// ---- sesli duyuru: hud_metaui_announce 1 = kadin spiker (UT2004/Deadlock), 2 = klasik (Quake/UT), 0 = kapali ----
++// dosyalar: sound/metaui/announce/<ad>.wav (kadin) ve sound/metaui/announce/classic/<ad>.wav
++// kadinda olmayanlar (headshot, humiliation) iki klasorde de klasik ses
++void CHudMetaUI::Announce( const char *name )
++{
++	if( !hud_metaui_announce ) hud_metaui_announce = CVAR_CREATE( "hud_metaui_announce", "1", FCVAR_ARCHIVE );
++	int mode = (int)hud_metaui_announce->value;
++	if( mode <= 0 || !name ) return;
++	char path[96];
++	snprintf( path, sizeof( path ), mode == 2 ? "metaui/announce/classic/%s.wav" : "metaui/announce/%s.wav", name );
++	gEngfuncs.pfnPlaySoundByName( path, 1.0f );
++}
++
++static const char *StreakSound( int n )
++{
++	static char buf[16];
++	if( n < 2 ) return NULL;
++	if( n > 10 ) n = 10;
++	snprintf( buf, sizeof( buf ), "streak%d", n );
++	return buf;
++}
++
++// ---- olaylar ----
++void CHudMetaUI::OnDeathMsg( int killer, int victim, int headshot, const char *weapon )
++{
++	cl_entity_t *local = gEngfuncs.GetLocalPlayer();
++	// takim arkadasi oldurme: seri/duyuru/serit YOK (sadece kurbanin serisi biter)
++	bool tk = killer >= 1 && killer <= MAX_PLAYERS && victim >= 1 && victim <= MAX_PLAYERS && killer != victim &&
++		g_PlayerExtraInfo[killer].teamnumber != 0 && g_PlayerExtraInfo[killer].teamnumber == g_PlayerExtraInfo[victim].teamnumber;
++	// herkesin serisi (istemci tarafinda); baskasi 4+ seri yaparsa herkes duyar (botlar haric)
++	if( victim >= 1 && victim <= MAX_PLAYERS ) m_aStreak[victim] = 0;
++	if( tk )
++	{
++		if( local && victim == local->index ) OnLocalKilled( killer, headshot, weapon );	// killcam yine calisir
++		return;
++	}
++	if( killer >= 1 && killer <= MAX_PLAYERS && killer != victim )
++	{
++		m_aStreak[killer]++;
++		if( ( !local || killer != local->index ) && m_aStreak[killer] >= 4 && !IsBotPlayer( killer ))
++			Announce( StreakSound( m_aStreak[killer] ));
++	}
++	bool firstOfRound = !m_bAnyKillThisRound && killer != victim && killer > 0;
++	if( killer > 0 && killer != victim ) m_bAnyKillThisRound = true;
++	if( local && victim == local->index && killer > 0 && killer <= MAX_PLAYERS && killer != victim )
++		OnLocalKilled( killer, headshot, weapon );
++	if( local && killer == local->index && victim != killer && victim > 0 && victim <= MAX_PLAYERS )
++		m_flKillMarkTime = gHUD.m_flTime;
++	if( !local || killer != local->index || victim == killer || killer <= 0 )
++		return;
++
++	m_iStreak++;
++	const char *tex = "alarm_kill", *label = "Kill";
++	if( firstOfRound )                          { tex = "alarm_firstblood"; label = "First Kill"; }
++	else if( m_iStreak == 2 )                   { tex = "alarm_2kill"; label = "Double Kill"; }
++	else if( m_iStreak == 3 )                   { tex = "alarm_3kill"; label = "Triple Kill"; }
++	else if( m_iStreak >= 4 )                   { tex = "alarm_4kill"; label = "Multi Kill"; }
++	else if( weapon && !strcmp( weapon, "knife" ) )   { tex = "alarm_knife"; label = "Knife Kill"; }
++	else if( weapon && !strcmp( weapon, "grenade" ) ) { tex = "alarm_grenade"; label = "Grenade Kill"; }
++	else if( headshot )                         { tex = "alarm_headshot"; label = "Headshot"; }
++
++	// ses: ilk kill > seri > bicak > kafadan (normal kill sessiz)
++	const char *snd = NULL;
++	if( firstOfRound ) snd = "firstblood";
++	else if( m_iStreak >= 2 ) snd = StreakSound( m_iStreak );
++	else if( weapon && !strcmp( weapon, "knife" ) ) snd = "humiliation";
++	else if( weapon && !strcmp( weapon, "grenade" ) ) snd = "grenade";
++	else if( headshot ) snd = "headshot";
++	if( snd ) Announce( snd );
++
++	snprintf( m_szRibbonTex, sizeof( m_szRibbonTex ), METAUI_PATH "ribbon/%s.tga", tex );
++	strlcpy( m_szRibbonLabel, label, sizeof( m_szRibbonLabel ) );
++	m_flRibbonTime = gHUD.m_flTime;
++}
++
++// sunucudan gelen ek duyurular (su an: assist)
++void CHudMetaUI::ShowRibbon( const char *kind )
++{
++	const char *tex = NULL, *label = NULL;
++	if( kind && !strcmp( kind, "assist" ) ) { tex = "alarm_assist"; label = "Assist"; Announce( "assist" ); }
++	if( !tex ) return;
++	// ayni anda bir kill duyurusu gosteriliyorsa onu ezme
++	if( m_flRibbonTime > 0 && gHUD.m_flTime - m_flRibbonTime < 1.2f ) return;
++	snprintf( m_szRibbonTex, sizeof( m_szRibbonTex ), METAUI_PATH "ribbon/%s.tga", tex );
++	strlcpy( m_szRibbonLabel, label, sizeof( m_szRibbonLabel ) );
++	m_flRibbonTime = gHUD.m_flTime;
++}
++
++// ---- cizim ----
++int CHudMetaUI::Draw( float flTime )
++{
++	if( !IsActive() ) return 1;
++	if( gHUD.m_iHideHUDDisplay & HIDEHUD_ALL ) return 1;
++
++	const float W = (float)TrueWidth, H = (float)TrueHeight;
++	float base = H / 1080.0f;
++	if( base < 0.8f ) base = 0.8f;		// kucuk pencerede okunur kalsin
++	float k = base * ( hud_metaui_scale && hud_metaui_scale->value > 0 ? hud_metaui_scale->value : 1.0f );
++
++	DrawKillcam( k );	// olunce oldureni karti (izleyici modunda da)
++	DrawMvp( k );		// tur sonu MVP (izleyici modunda da)
++	if( gEngfuncs.IsSpectateOnly() || g_iUser1 ) { gEngfuncs.pTriAPI->RenderMode( kRenderNormal ); return 1; }
++
++	cl_entity_t *local = gEngfuncs.GetLocalPlayer();
++	bool alive = local && gHUD.m_Health.m_iHealth > 0;
++
++	// ---------- sol ust: radar ----------
++	if( alive && !gHUD.m_fPlayerDead && !( gHUD.m_iHideHUDDisplay & HIDEHUD_HEALTH ) )
++		DrawRadar( k );
++
++	// ---------- sol alt: portre + can/zirh ----------
++	if( alive && !( gHUD.m_iHideHUDDisplay & HIDEHUD_HEALTH ) )
++	{
++		float bgW = 288 * k, bgH = 85 * k;
++		Pic( m_hCharBg, 0, H - bgH, bgW, bgH, 0.95f );
++
++		if( local )
++		{
++			hud_player_info_t info;
++			memset( &info, 0, sizeof( info ) );
++			gEngfuncs.pfnGetPlayerInfo( local->index, &info );
++			if( info.model && info.model[0] )
++			{
++				char path[96];
++				snprintf( path, sizeof( path ), METAUI_PATH "portrait/%s.tga", info.model );
++				int pt = CachedTex( path );
++				if( pt ) Pic( pt, 4 * k, H - 50 * k - 116 * k, 99 * k, 116 * k, 1.0f );
++			}
++		}
++
++		float dh = 30 * k, y = H - 44 * k;
++		// can: beyaz "+" (iki cubuk) + sayi
++		float cx = 12 * k, cs = 18 * k, ct = 5 * k;
++		Box( cx, y + ( dh - ct ) / 2, cs, ct, 255, 255, 255, 230 );
++		Box( cx + ( cs - ct ) / 2, y + ( dh - cs ) / 2, ct, cs, 255, 255, 255, 230 );
++		int hp = gHUD.m_Health.m_iHealth;
++		float hr = 1, hg = 1, hb = 1;
++		if( hp <= 25 ) { hg = 0.35f; hb = 0.3f; }		// az can: kirmizi
++		Number( hp, cx + cs + 8 * k, y, dh, 0, hr, hg, hb, 1.0f );
++
++		// zirh: kalkan ikonu (suit sprite, beyaz) + sayi
++		float ax = 150 * k;
++		{	// kalkan: govde + daralan alt
++			float sx = ax, sy = y + ( dh - 18 * k ) / 2;
++			Box( sx, sy, 14 * k, 9 * k, 235, 235, 235, 230 );
++			Box( sx + 2 * k, sy + 9 * k, 10 * k, 4 * k, 235, 235, 235, 230 );
++			Box( sx + 4 * k, sy + 13 * k, 6 * k, 3 * k, 235, 235, 235, 230 );
++			Box( sx + 6 * k, sy + 16 * k, 2 * k, 2 * k, 235, 235, 235, 230 );
++		}
++		Number( gHUD.m_Battery.m_iBat, ax + 22 * k, y, dh, 0, 1, 1, 1, 1.0f );
++	}
++
++	// ---------- sag alt: silah + mermi ----------
++	WEAPON *pw = gHUD.m_Ammo.m_pWeapon;
++	if( alive && pw && !( gHUD.m_iHideHUDDisplay & ( HIDEHUD_WEAPONS | HIDEHUD_ALL ) ) )
++	{
++		float bgW = 288 * k, bgH = 76 * k;
++		Pic( m_hWeaponBg, W - bgW, H - bgH, bgW, bgH, 0.95f );
++
++		// silah resmi kutusu
++		float bw = 172 * k, bh = 43 * k, bx = W - bw - 6 * k, by = H - bgH - bh - 22 * k;
++		Box( bx, by, bw, bh + 18 * k, 20, 20, 20, 140 );
++		const char *img = WeaponImage( pw->szName );
++		if( img )
++		{
++			char path[96];
++			snprintf( path, sizeof( path ), METAUI_PATH "weapons/%s.tga", img );
++			int wt = CachedTex( path );
++			if( wt ) Pic( wt, bx + 4 * k, by + 2 * k, bw - 8 * k, bh - 4 * k, 1.0f );
++		}
++		Text( bx + 10 * k, by + bh + 2 * k, SlotLabel( pw->iSlot ), 235, 235, 235, 0, 13 * k );
++
++		// mermi: sarjor | yedek
++		float dh = 30 * k, y = H - 44 * k, right = W - 46 * k;
++		if( pw->iAmmoType > 0 )
++		{
++			int reserve = gWR.CountAmmo( pw->iAmmoType );
++			if( pw->iClip >= 0 )
++			{
++				float rw = Number( reserve, right, y, dh, 1, 1, 1, 1, 1.0f );
++				float barX = right - rw - 14 * k;
++				Box( barX, y + 2 * k, 2 * k, dh - 4 * k, 255, 255, 255, 220 );
++				float cr = 1, cg = 1, cb = 1;
++				if( pw->iClip == 0 ) { cg = 0.35f; cb = 0.3f; }
++				Number( pw->iClip, barX - 12 * k, y, dh, 1, cr, cg, cb, 1.0f );
++			}
++			else
++				Number( reserve, right, y, dh, 1, 1, 1, 1, 1.0f );
++
++			// mermi ikonu (oyunun kendi sprite'i, beyaz)
++			if( pw->hAmmo )
++			{
++				float sc = gHUD.m_flScale > 0 ? gHUD.m_flScale : 1.0f;
++				SPR_Set( pw->hAmmo, 230, 230, 230 );
++				SPR_DrawAdditive( 0, (int)( ( right + 8 * k ) / sc ), (int)( ( y + 2 * k ) / sc ), &pw->rcAmmo );
++			}
++		}
++	}
++
++	// ---------- sol ust: para ----------
++	if( alive && !( gHUD.m_iHideHUDDisplay & HIDEHUD_HEALTH ) && m_hDollarBg )
++	{
++		float py = 8 * k + 200 * k + 12 * k;		// MetaUI radarinin hemen alti
++		float px = 0, pwid = 191 * k, ph = 28 * k;
++		Pic( m_hDollarBg, px, py, pwid, ph, 0.95f );
++		float dh = 20 * k;
++		// "$" isareti: motor yazisi
++		Text( 14 * k, py + 3 * k, "$", 255, 255, 255, 0, 22 * k );
++		Number( gHUD.m_Money.m_iMoneyCount, 34 * k, py + ( ph - dh ) / 2, dh, 0, 1, 1, 1, 1.0f );
++		int delta = gHUD.m_Money.m_iDelta;
++		if( delta != 0 )
++		{
++			bool plus = delta > 0;
++			float ry = py + ph + 6 * k;
++			Text( 14 * k, ry, plus ? "+" : "-", plus ? 90 : 255, plus ? 230 : 80, plus ? 90 : 80, 0, 20 * k );
++			Number( plus ? delta : -delta, 34 * k, ry, dh, 0, plus ? 0.35f : 1.0f, plus ? 0.9f : 0.3f, plus ? 0.35f : 0.3f, 1.0f );
++		}
++	}
++
++	// ---------- ekran ortasi: kill duyurusu ----------
++	float age = gHUD.m_flTime - m_flRibbonTime;
++	if( m_flRibbonTime > 0 && age >= 0 && age < 2.6f )
++	{
++		float a = age < 0.15f ? age / 0.15f : ( age > 2.1f ? ( 2.6f - age ) / 0.5f : 1.0f );
++		float pop = age < 0.15f ? 0.7f + 0.3f * ( age / 0.15f ) : 1.0f;
++		float cx = W / 2, cy = 280 * k;
++		float gw = 307 * k * pop, gh = 248 * k * pop;
++		Pic( m_hGlow, cx - gw / 2, cy - gh / 2, gw, gh, a * 0.8f, kRenderTransAdd );
++		int it = CachedTex( m_szRibbonTex );
++		float iw = 94 * k * pop;
++		if( it ) Pic( it, cx - iw / 2, cy - iw / 2, iw, iw, a );
++		float ly = cy + 54 * k;
++		Box( cx - 95 * k, ly, 190 * k, 1.5f * k, 255, 255, 255, (int)( 160 * a ) );
++		int c = (int)( 255 * a );
++		Text( cx, ly + 6 * k, m_szRibbonLabel, c, c, c, 1, 26 * k );
++	}
++
++	// ---------- isabet isareti + ucan hasar sayilari ----------
++	if( alive )
++	{
++		DrawDamageNumbers( k );
++		DrawHitMarker( k );
++	}
++
++	gEngfuncs.pTriAPI->RenderMode( kRenderNormal );
++	return 1;
++}
++
++// =====================================================================================
++// RADAR (MetaUI tarzi kare, haritanin ustten gorunumu oyuncunun bakisina gore doner)
++// Ustten gorunumler sunucuda BSP'den uretildi: gfx/metaui/radar/<harita>.tga + .txt
++// =====================================================================================
++static cvar_t *hud_metaui_radar_range;
++
++void CHudMetaUI::LoadRadarForLevel( void )
++{
++	const char *lvl = gEngfuncs.pfnGetLevelName();
++	char map[64] = "";
++	if( lvl && *lvl )
++	{
++		const char *b = strrchr( lvl, '/' ); b = b ? b + 1 : lvl;
++		strlcpy( map, b, sizeof( map ) );
++		char *dot = strrchr( map, '.' ); if( dot ) *dot = 0;
++	}
++	if( !strcmp( map, m_szRadarMap ) ) return;
++	strlcpy( m_szRadarMap, map, sizeof( m_szRadarMap ) );
++	m_hRadarMap = 0; m_bRadarInfo = false; m_iSites = 0;
++	if( !map[0] ) return;
++
++	char path[128];
++	snprintf( path, sizeof( path ), METAUI_PATH "radar/%s.txt", map );
++	int len = 0;
++	char *data = (char *)gEngfuncs.COM_LoadFile( path, 5, &len );
++	if( data )
++	{
++		char *p = data, *end = data + len;
++		while( p < end )
++		{
++			char line[160]; int n = 0;
++			while( p < end && *p != '\n' && n < (int)sizeof( line ) - 1 ) line[n++] = *p++;
++			line[n] = 0; if( p < end ) p++;
++			float a, b2, c, d; char letter;
++			if( sscanf( line, "bounds %f %f %f %f", &a, &b2, &c, &d ) == 4 )
++			{ m_flRMinX = a; m_flRMaxX = b2; m_flRMinY = c; m_flRMaxY = d; m_bRadarInfo = true; }
++			else if( sscanf( line, "site %c %f %f", &letter, &a, &b2 ) == 3 && m_iSites < 2 )
++			{ m_Sites[m_iSites].letter = letter; m_Sites[m_iSites].x = a; m_Sites[m_iSites].y = b2; m_iSites++; }
++		}
++		gEngfuncs.COM_FreeFile( data );
++	}
++	snprintf( path, sizeof( path ), METAUI_PATH "radar/%s.tga", map );
++	if( m_bRadarInfo ) m_hRadarMap = LoadTex( path );
++}
++
++// dunya -> radar (merkez 0,0; x saga, y asagi; piksel)
++void CHudMetaUI::WorldToRadarPx( float wx, float wy, float &sx, float &sy )
++{
++	float dx = wx - gHUD.m_vecOrigin[0], dy = wy - gHUD.m_vecOrigin[1];
++	sx = ( dx * m_flRRight[0] + dy * m_flRRight[1] ) / m_flRUnit;
++	sy = -( dx * m_flRFwd[0] + dy * m_flRFwd[1] ) / m_flRUnit;
++}
++
++void CHudMetaUI::RadarIcon( const char *name, float cx, float cy, float half, float size, float a, bool clampEdge )
++{
++	float sx = cx, sy = cy;
++	if( clampEdge )
++	{
++		float lim = half - size * 0.5f;
++		if( sx < -lim ) sx = -lim; if( sx > lim ) sx = lim;
++		if( sy < -lim ) sy = -lim; if( sy > lim ) sy = lim;
++	}
++	else if( fabs( sx ) > half || fabs( sy ) > half ) return;
++	char path[96];
++	snprintf( path, sizeof( path ), METAUI_PATH "radaricon/%s.tga", name );
++	int t = CachedTex( path );
++	if( t ) Pic( t, m_flRCx + sx - size / 2, m_flRCy + sy - size / 2, size, size, a );
++}
++
++void CHudMetaUI::DrawRadar( float k )
++{
++	if( !hud_metaui_radar_range )
++		hud_metaui_radar_range = CVAR_CREATE( "hud_metaui_radar_range", "1800", FCVAR_ARCHIVE );
++	LoadRadarForLevel();
++
++	const float S = 200 * k, X = 8 * k, Y = 8 * k, half = S / 2;
++	m_flRCx = X + half; m_flRCy = Y + half;
++	float range = hud_metaui_radar_range->value > 200 ? hud_metaui_radar_range->value : 1800;
++	m_flRUnit = range / S;
++	float yaw = gHUD.m_vecAngles[1] * ( M_PI / 180.0f );
++	m_flRFwd[0] = cos( yaw ); m_flRFwd[1] = sin( yaw );
++	m_flRRight[0] = sin( yaw ); m_flRRight[1] = -cos( yaw );
++
++	// zemin
++	Box( X, Y, S, S, 0, 0, 0, 150 );
++
++	// harita (her kose kendi UV'si -> donen gorunum)
++	if( m_hRadarMap && m_bRadarInfo )
++	{
++		float sxs[4] = { -half, -half, half, half }, sys[4] = { -half, half, half, -half };
++		float u[4], v[4];
++		float wX = m_flRMaxX - m_flRMinX, wY = m_flRMaxY - m_flRMinY;
++		for( int i = 0; i < 4; i++ )
++		{
++			float wx = gHUD.m_vecOrigin[0] + m_flRRight[0] * sxs[i] * m_flRUnit - m_flRFwd[0] * sys[i] * m_flRUnit;
++			float wy = gHUD.m_vecOrigin[1] + m_flRRight[1] * sxs[i] * m_flRUnit - m_flRFwd[1] * sys[i] * m_flRUnit;
++			u[i] = ( wx - m_flRMinX ) / wX;
++			v[i] = ( m_flRMaxY - wy ) / wY;
++		}
++		gRenderAPI.GL_SelectTexture( 0 );
++		gRenderAPI.GL_Bind( 0, m_hRadarMap );
++		gEngfuncs.pTriAPI->RenderMode( kRenderTransAlpha );
++		gEngfuncs.pTriAPI->Color4f( 1, 1, 1, 0.92f );
++		gEngfuncs.pTriAPI->Begin( TRI_QUADS );
++		for( int i = 0; i < 4; i++ )
++		{
++			gEngfuncs.pTriAPI->TexCoord2f( u[i], v[i] );
++			gEngfuncs.pTriAPI->Vertex3f( m_flRCx + sxs[i], m_flRCy + sys[i], 0 );
++		}
++		gEngfuncs.pTriAPI->End();
++	}
++
++	// bomba bolgeleri (gorus disindaysa kenara yapisir)
++	for( int i = 0; i < m_iSites; i++ )
++	{
++		float sx, sy; WorldToRadarPx( m_Sites[i].x, m_Sites[i].y, sx, sy );
++		RadarIcon( m_Sites[i].letter == 'B' ? "ibombsite_b" : "ibombsite_a", sx, sy, half, 18 * k, 0.95f, true );
++	}
++
++	int me = gHUD.m_Scoreboard.m_iPlayerNum;
++	int myTeam = g_PlayerExtraInfo[me].teamnumber;
++	// takim arkadaslari
++	for( int i = 1; i <= MAX_PLAYERS; i++ )
++	{
++		if( i == me || g_PlayerExtraInfo[i].teamnumber != myTeam || !g_PlayerInfoList[i].name ) continue;
++		float sx, sy; WorldToRadarPx( g_PlayerExtraInfo[i].origin.x, g_PlayerExtraInfo[i].origin.y, sx, sy );
++		const char *ic = g_PlayerExtraInfo[i].dead ? "iplayerdead"
++			: g_PlayerExtraInfo[i].has_c4 ? "iplayerc4"
++			: g_PlayerExtraInfo[i].vip ? "iplayervip"
++			: ( myTeam == TEAM_TERRORIST ? "iplayerred" : "iplayerblue" );
++		RadarIcon( ic, sx, sy, half, 14 * k, g_PlayerExtraInfo[i].dead ? 0.6f : 1.0f, false );
++	}
++	// T: dusen/kurulan bomba
++	if( myTeam == TEAM_TERRORIST && !g_PlayerExtraInfo[33].dead && g_PlayerExtraInfo[33].radarflashes )
++	{
++		float sx, sy; WorldToRadarPx( g_PlayerExtraInfo[33].origin.x, g_PlayerExtraInfo[33].origin.y, sx, sy );
++		float blink = g_PlayerExtraInfo[33].playerclass ? ( fmod( gHUD.m_flTime, 0.6f ) < 0.3f ? 1.0f : 0.35f ) : 1.0f;
++		RadarIcon( "ic4", sx, sy, half, 16 * k, blink, true );
++	}
++
++	// ortada oyuncu: sari ok (yukari = baktigi yon)
++	if( gHUD.m_WhiteTex )
++	{
++		float a = 7 * k;
++		gRenderAPI.GL_SelectTexture( 0 );
++		gRenderAPI.GL_Bind( 0, gHUD.m_WhiteTex );
++		gEngfuncs.pTriAPI->RenderMode( kRenderTransAlpha );
++		gEngfuncs.pTriAPI->Color4f( 1.0f, 0.86f, 0.15f, 1.0f );
++		gEngfuncs.pTriAPI->Begin( TRI_TRIANGLES );
++		gEngfuncs.pTriAPI->TexCoord2f( 0.5f, 0.5f ); gEngfuncs.pTriAPI->Vertex3f( m_flRCx, m_flRCy - a * 1.3f, 0 );
++		gEngfuncs.pTriAPI->TexCoord2f( 0.5f, 0.5f ); gEngfuncs.pTriAPI->Vertex3f( m_flRCx - a, m_flRCy + a, 0 );
++		gEngfuncs.pTriAPI->TexCoord2f( 0.5f, 0.5f ); gEngfuncs.pTriAPI->Vertex3f( m_flRCx + a, m_flRCy + a, 0 );
++		gEngfuncs.pTriAPI->End();
++	}
++
++	// ince cerceve
++	Box( X, Y, S, 1.5f * k, 255, 255, 255, 70 );
++	Box( X, Y + S - 1.5f * k, S, 1.5f * k, 255, 255, 255, 70 );
++	Box( X, Y, 1.5f * k, S, 255, 255, 255, 70 );
++	Box( X + S - 1.5f * k, Y, 1.5f * k, S, 255, 255, 255, 70 );
++}
++
++// =====================================================================================
++// KARAKTERE GORE ELLER: silah modelindeki el dokulari (view_* / sleeve) oyuncunun karakterine gore
++// istemcide yeniden boyanir. Renkler: gfx/metaui/hands.txt (sunucuda oyuncu modellerinden cikarildi).
++//   female: ciplak el (eldiven bolgesi de ten), suit: robot/kostum (tum el kiyafet rengi), male: eldiven + ten
++// Boyama piksel bazinda: ten pikselleri -> ten, koyu eldiven pikselleri -> eldiven, kumas -> kiyafet.
++// =====================================================================================
++static cvar_t *hud_metaui_hands;
++
++void CHudMetaUI::LoadHands( void )
++{
++	m_iHands = 0;
++	int len = 0;
++	char *data = (char *)gEngfuncs.COM_LoadFile( (char *)METAUI_PATH "hands.txt", 5, &len );
++	if( !data ) return;
++	char *p = data, *end = data + len;
++	while( p < end && m_iHands < METAUI_MAXHANDS )
++	{
++		char line[200]; int n = 0;
++		while( p < end && *p != '\n' && n < (int)sizeof( line ) - 1 ) line[n++] = *p++;
++		line[n] = 0; if( p < end ) p++;
++		HandInfo &h = m_Hands[m_iHands];
++		char kind[16]; int c[9];
++		if( sscanf( line, "%31s %15s %d %d %d %d %d %d %d %d %d", h.model, kind,
++			&c[0], &c[1], &c[2], &c[3], &c[4], &c[5], &c[6], &c[7], &c[8] ) == 11 )
++		{
++			h.kind = !strcmp( kind, "female" ) ? 1 : !strcmp( kind, "suit" ) ? 2 : 0;
++			for( int i = 0; i < 3; i++ ) { h.skin[i] = c[i]; h.outfit[i] = c[3 + i]; h.glove[i] = c[6 + i]; }
++			m_iHands++;
++		}
++	}
++	gEngfuncs.COM_FreeFile( data );
++
++	// CCX kadin kollari: karakter -> el sirasi (gfx/metaui/ccx_hands.txt)
++	m_iCcxHands = 0;
++	data = (char *)gEngfuncs.COM_LoadFile( (char *)METAUI_PATH "ccx_hands.txt", 5, &len );
++	if( data )
++	{
++		char *q = data, *qe = data + len;
++		while( q < qe && m_iCcxHands < 64 )
++		{
++			char line[96]; int n = 0;
++			while( q < qe && *q != 10 && n < (int)sizeof( line ) - 1 ) line[n++] = *q++;
++			line[n] = 0; if( q < qe ) q++;
++			if( line[0] == 47 ) continue;	// yorum
++			char sx[8] = "";
++			if( sscanf( line, "%31s %d %7s", m_CcxHands[m_iCcxHands].model, &m_CcxHands[m_iCcxHands].hand, sx ) >= 2 )
++			{ m_CcxHands[m_iCcxHands].male = ( sx[0] == 109 ); m_iCcxHands++; }	// 'm' = erkek kol seti
++		}
++		gEngfuncs.COM_FreeFile( data );
++	}
++}
++
++const CHudMetaUI::HandInfo *CHudMetaUI::FindHands( const char *model )
++{
++	for( int i = 0; i < m_iHands; i++ )
++		if( !strcasecmp( m_Hands[i].model, model ) ) return &m_Hands[i];
++	return NULL;
++}
++
++static bool IsHandTexture( const char *name )
++{
++	return !strncasecmp( name, "view_", 5 ) || !strncasecmp( name, "sleeve", 6 )
++		|| strcasestr( name, "female" ) || strcasestr( name, "girl_ha" );	// CCX kadin el dokulari
++}
++
++// =====================================================================================
++// KODLA SILAH INCELEME (CSO kadin kollarinda inceleme sekansi yok):
++// f1cs_inspect sunucuda modelde olmayan bir sekans gonderir -> burada yakalanir, silah bekleme pozunda kalir ve
++// gorunum hesabinda silaha anahtar karelerle donme/yaklasma hareketi uygulanir. Yeni animasyon
++// (ates, sarjor, cekme) ya da silah degisince hemen kesilir.
++// =====================================================================================
++static const float kInspLen = 4.4f;
++// zaman, yaw, pitch, roll, ileri, sag, yukari
++static const float kInspKeys[][7] = {
++	{ 0.00f,   0,   0,   0, 0,    0,    0    },
++	{ 0.50f,  32,  -6, -18, 1.0f,-0.5f, 0.6f },
++	{ 1.80f,  38,  -3, -22, 1.0f,-0.5f, 0.8f },
++	{ 2.40f, -22,  -5,  14, 0.8f, 0.5f, 0.6f },
++	{ 3.55f, -28,  -2,  18, 0.8f, 0.5f, 0.8f },
++	{ 4.40f,   0,   0,   0, 0,    0,    0    },
++};
++// donme noktasi (silah/el): goz -> ileri, sol, yukari (birim)
++static const float kInspPivot[3] = { 18.0f, -5.0f, -5.0f };
++
++void CHudMetaUI::InspectCheck( struct cl_entity_s *ent, struct model_s *alt )
++{
++	studiohdr_t *hdr = (studiohdr_t *)IEngineStudio.Mod_Extradata( alt );
++	if( !hdr || !ent ) return;
++	if( ent->curstate.sequence >= hdr->numseq )
++	{
++		if( !m_bInsp || ent->curstate.animtime != m_flInspAnimTime )
++		{
++			m_bInsp = true; m_flInspStart = gHUD.m_flTime;
++			m_flInspAnimTime = ent->curstate.animtime; m_pInspModel = ent->model;
++		}
++		ent->curstate.sequence = 0;		// modelin bekleme pozu
++	}
++	else if( m_bInsp && ( ent->curstate.animtime != m_flInspAnimTime || ent->model != m_pInspModel ))
++		m_bInsp = false;			// ates / sarjor / silah degisti
++}
++
++void CHudMetaUI::InspectView( const float *fwd, const float *right, const float *up )
++{
++	if( !m_bInsp ) return;
++	cl_entity_t *view = gEngfuncs.GetViewModel();
++	float t = gHUD.m_flTime - m_flInspStart;
++	if( !view || t < 0 || t > kInspLen || view->model != m_pInspModel ) { m_bInsp = false; return; }
++	int n = sizeof( kInspKeys ) / sizeof( kInspKeys[0] ), i = 0;
++	while( i < n - 2 && t > kInspKeys[i + 1][0] ) i++;
++	float u = ( t - kInspKeys[i][0] ) / ( kInspKeys[i + 1][0] - kInspKeys[i][0] );
++	if( u < 0 ) u = 0;
++	if( u > 1 ) u = 1;
++	u = u * u * ( 3 - 2 * u );
++	float v[6];
++	for( int k = 0; k < 6; k++ ) v[k] = kInspKeys[i][k + 1] + ( kInspKeys[i + 1][k + 1] - kInspKeys[i][k + 1] ) * u;
++	// silahi goz yerine el/silah noktasi etrafinda dondur: P'nin dunyadaki yeri sabit kalsin
++	float a0[3] = { -view->angles[0], view->angles[1], view->angles[2] }, f0[3], r0[3], u0[3];
++	AngleVectors( a0, f0, r0, u0 );
++	view->angles[1] += v[0]; view->angles[0] += v[1]; view->angles[2] += v[2];
++	float a1[3] = { -view->angles[0], view->angles[1], view->angles[2] }, f1[3], r1[3], u1[3];
++	AngleVectors( a1, f1, r1, u1 );
++	for( int k = 0; k < 3; k++ )
++	{
++		float p0 = f0[k] * kInspPivot[0] - r0[k] * kInspPivot[1] + u0[k] * kInspPivot[2];
++		float p1 = f1[k] * kInspPivot[0] - r1[k] * kInspPivot[1] + u1[k] * kInspPivot[2];
++		view->origin[k] += ( p0 - p1 ) + fwd[k] * v[3] + right[k] * v[4] + up[k] * v[5];
++	}
++	VectorCopy( view->angles, view->curstate.angles );
++	VectorCopy( view->origin, view->curstate.origin );
++}
++
++// =====================================================================================
++// CSO KADIN KOLLARI (CCX - CSO Characters Xtended, asdian): kadin karakterde silah modeli
++// models/ccx/v_<silah>_female.mdl ile cizilir (sunucuda ccx_reduce.py ile sadece genel CSO kadin eli birakildi).
++// Animasyon sirasi stok CS ile ayni -> sunucu tarafinda degisiklik yok. Ozel bicaklar: models/ccx/knife/<id>_<cins>.mdl (ccx_knife.py ile el nakli).
++// =====================================================================================
++static cvar_t *hud_metaui_ccx;
++struct model_s *CHudMetaUI::ViewmodelOverride( struct model_s *mdl, int *body )
++{
++	if( body ) *body = 0;
++	if( !hud_metaui_ccx ) hud_metaui_ccx = CVAR_CREATE( "hud_metaui_ccx", "1", FCVAR_ARCHIVE );
++	// birinci sahis izlerken: izlenen oyuncunun karakteri
++	if( !mdl || hud_metaui_ccx->value == 0.0f ) return NULL;
++	cl_entity_t *local = gEngfuncs.GetLocalPlayer();
++	if( !local ) return NULL;
++	hud_player_info_t info; memset( &info, 0, sizeof( info ));
++	gEngfuncs.pfnGetPlayerInfo( ( g_iUser1 && g_iUser2 >= 1 && g_iUser2 <= MAX_PLAYERS ) ? g_iUser2 : local->index, &info );
++	if( !info.model || !info.model[0] ) return NULL;
++	// ccx_hands.txt'deki karakter: kendi eli (kadin ya da erkek seti); listede olmayan kadin: genel kadin eli
++	int ci = -1;
++	for( int i = 0; i < m_iCcxHands; i++ )
++		if( !strcasecmp( m_CcxHands[i].model, info.model )) { ci = i; break; }
++	bool male = false;
++	if( ci >= 0 ) { male = m_CcxHands[ci].male != 0; if( body ) *body = m_CcxHands[ci].hand; }
++	else
++	{
++		const HandInfo *hi = FindHands( info.model );
++		if( !hi || hi->kind != 1 ) return NULL;
++	}
++	// models/v_x.mdl ya da models/ctsleeve/v_x.mdl -> v_x ; ozel bicak models/f1cs_knife/<id>_ct|_t.mdl -> models/ccx/knife/<id>_<cins>.mdl
++	const char *n = mdl->name;
++	bool knife = false;
++	if( !strncasecmp( n, "models/f1cs_knife/", 18 )) { n += 18; knife = true; }
++	else if( !strncasecmp( n, "models/ctsleeve/", 16 )) n += 16;
++	else if( !strncasecmp( n, "models/", 7 ) && !strchr( n + 7, 47 )) n += 7;
++	else return NULL;
++	if( !knife && strncasecmp( n, "v_", 2 )) return NULL;
++	char base[40]; strlcpy( base, n, 32 );
++	char *dot = strrchr( base, 46 ); if( dot ) *dot = 0;
++	if( knife )
++	{	// "<id>_ct" / "<id>_t" -> "knife/<id>"
++		char *us = strrchr( base, 95 ); if( us ) *us = 0;
++		char tmp[40]; snprintf( tmp, sizeof( tmp ), "knife/%s", base ); strlcpy( base, tmp, sizeof( base ));
++	}
++	strlcat( base, male ? "_male" : "_female", sizeof( base ));
++	for( int i = 0; i < m_iCcxCache; i++ )
++		if( !strcasecmp( m_CcxCache[i].base, base )) return m_CcxCache[i].mdl;
++	if( m_iCcxCache >= 80 ) return NULL;
++	char path[96]; snprintf( path, sizeof( path ), "models/ccx/%s.mdl", base );
++	struct model_s *alt = NULL;
++	int len = 0; void *probe = gEngfuncs.COM_LoadFile( path, 5, &len );	// yoksa yuklemeye calisma
++	if( probe ) { gEngfuncs.COM_FreeFile( probe ); alt = IEngineStudio.Mod_ForName( path, 0 ); }
++	strlcpy( m_CcxCache[m_iCcxCache].base, base, sizeof( m_CcxCache[0].base ));
++	m_CcxCache[m_iCcxCache].mdl = alt; m_CcxCache[m_iCcxCache].tried = true; m_iCcxCache++;
++	return alt;
++}
++
++static inline float Lum( float r, float g, float b ) { return 0.299f * r + 0.587f * g + 0.114f * b; }
++static inline bool SkinPx( int r, int g, int b )
++{
++	int mx = r > g ? ( r > b ? r : b ) : ( g > b ? g : b ), mn = r < g ? ( r < b ? r : b ) : ( g < b ? g : b );
++	return r > 95 && g > 40 && b > 20 && mx - mn > 15 && abs( r - g ) > 12 && r > g && r > b && ( mx - mn ) < 0.62f * mx;
++}
++static inline unsigned char Clamp255( float v ) { return v < 0 ? 0 : v > 255 ? 255 : (unsigned char)v; }
++
++// modelin dosyasindaki dokudan (8 bit + palet) karaktere gore boyanmis RGBA doku uretir
++int CHudMetaUI::MakeHandTexture( const char *modelPath, const char *texName, const HandInfo *hi )
++{
++	int len = 0;
++	byte *file = (byte *)gEngfuncs.COM_LoadFile( (char *)modelPath, 5, &len );
++	if( !file ) return 0;
++	int tex = 0;
++	bool ccx = strstr( modelPath, "/ccx/" ) != NULL;
++	if( len > 192 )
++	{
++		int numtex = *(int *)( file + 180 ), texidx = *(int *)( file + 184 );
++		for( int i = 0; i < numtex && texidx + 80 * ( i + 1 ) <= len; i++ )
++		{
++			mstudiotexture_t *t = (mstudiotexture_t *)( file + texidx + 80 * i );
++			if( strcasecmp( t->name, texName ) ) continue;
++			int w = t->width, h = t->height, off = t->index;
++			if( w <= 0 || h <= 0 || off <= 0 || off + w * h + 768 > len ) break;
++			byte *pix = file + off, *pal = file + off + w * h;
++			// bolge ortalamalari (golgelendirmeyi korumak icin)
++			double sS[3] = { 0, 0, 0 }, sG = 0, sC = 0; int nS = 0, nG = 0, nC = 0;
++			for( int k = 0; k < w * h; k++ )
++			{
++				byte *c = pal + pix[k] * 3; float L = Lum( c[0], c[1], c[2] );
++				if( SkinPx( c[0], c[1], c[2] ) ) { sS[0] += c[0]; sS[1] += c[1]; sS[2] += c[2]; nS++; }
++				else if( L < 95 ) { sG += L; nG++; }
++				else { sC += L; nC++; }
++			}
++			float mS[3] = { nS ? (float)( sS[0] / nS ) : 200, nS ? (float)( sS[1] / nS ) : 150, nS ? (float)( sS[2] / nS ) : 120 };
++			float mG = nG ? (float)( sG / nG ) : 40, mC = nC ? (float)( sC / nC ) : 120;
++			byte *rgba = (byte *)malloc( w * h * 4 );
++			if( !rgba ) break;
++			for( int k = 0; k < w * h; k++ )
++			{
++				byte *c = pal + pix[k] * 3; float L = Lum( c[0], c[1], c[2] );
++				float r = c[0], g = c[1], b = c[2];
++				if( ccx )
++				{	// CCX kadin eli: sadece ten tonu karaktere gore (oje, kolluk, kiyafet aynen kalir)
++					if( SkinPx( c[0], c[1], c[2] ))
++					{ r = c[0] * hi->skin[0] / mS[0]; g = c[1] * hi->skin[1] / mS[1]; b = c[2] * hi->skin[2] / mS[2]; }
++				}
++				else if( SkinPx( c[0], c[1], c[2] ) )
++				{
++					const int *tgt = hi->kind == 2 ? hi->outfit : hi->skin;
++					r = c[0] * tgt[0] / mS[0]; g = c[1] * tgt[1] / mS[1]; b = c[2] * tgt[2] / mS[2];
++				}
++				else if( L < 95 )
++				{
++					// eldiven: kadinda ten (ciplak el), digerlerinde eldiven rengi; kivrim golgesi korunur
++					float rel = L / ( mG > 1 ? mG : 1 );
++					float sh, base;
++					if( hi->kind == 1 )
++					{	// ciplak el: eldiven kivrimlari hafif kalsin, ten acik ve duz olsun
++						sh = 0.9f + 0.22f * ( rel - 1.0f );
++						if( sh < 0.72f ) sh = 0.72f; if( sh > 1.12f ) sh = 1.12f;
++						base = 1.12f;
++					}
++					else { sh = 0.55f + 0.45f * rel; base = 1.0f; }
++					const int *tgt = hi->kind == 1 ? hi->skin : hi->glove;
++					r = tgt[0] * sh * base; g = tgt[1] * sh * base; b = tgt[2] * sh * base;
++				}
++				else if( c[2] > c[0] + 10 )
++				{
++					// kumas (CT kolluk): kiyafet rengi
++					float sh = L / ( mC > 1 ? mC : 1 );
++					r = hi->outfit[0] * sh * 1.1f; g = hi->outfit[1] * sh * 1.1f; b = hi->outfit[2] * sh * 1.1f;
++				}
++				rgba[k * 4 + 0] = Clamp255( r ); rgba[k * 4 + 1] = Clamp255( g );
++				rgba[k * 4 + 2] = Clamp255( b ); rgba[k * 4 + 3] = 255;
++			}
++			char uniq[128];
++			snprintf( uniq, sizeof( uniq ), "#f1cs_hands/%s/%s/%s", hi->model, modelPath, texName );
++			tex = gRenderAPI.GL_CreateTexture( uniq, w, h, rgba, (texFlags_t)0 );
++			free( rgba );
++			break;
++		}
++	}
++	gEngfuncs.COM_FreeFile( file );
++	return tex;
++}
++
++// ortak CCX el dokusu: gfx/metaui/ccxtex/<ozet>.bin = int w, h, flags + 8 bit piksel + 768 palet
++int CHudMetaUI::CcxBankTexture( const char *name, int *w, int *h )
++{
++	char key[24]; strlcpy( key, name + 5, sizeof( key ));
++	char *dot = strchr( key, 46 ); if( dot ) *dot = 0;
++	for( int i = 0; i < m_iCcxTex; i++ )
++		if( !strcmp( m_CcxTex[i].name, key )) { *w = m_CcxTex[i].w; *h = m_CcxTex[i].h; return m_CcxTex[i].tex; }
++	if( m_iCcxTex >= 96 ) return 0;
++	char path[96]; snprintf( path, sizeof( path ), METAUI_PATH "ccxtex/%s.bin", key );
++	int len = 0, tex = 0, tw = 0, th = 0;
++	byte *f = (byte *)gEngfuncs.COM_LoadFile( path, 5, &len );
++	if( f && len > 12 )
++	{
++		tw = *(int *)f; th = *(int *)( f + 4 );
++		if( tw > 0 && th > 0 && tw <= 2048 && th <= 2048 && 12 + tw * th + 768 <= len )
++		{
++			byte *pix = f + 12, *pal = pix + tw * th, *rgba = (byte *)malloc( tw * th * 4 );
++			if( rgba )
++			{
++				for( int k = 0; k < tw * th; k++ )
++				{ byte *c = pal + pix[k] * 3; rgba[k * 4] = c[0]; rgba[k * 4 + 1] = c[1]; rgba[k * 4 + 2] = c[2]; rgba[k * 4 + 3] = 255; }
++				char uniq[64]; snprintf( uniq, sizeof( uniq ), "#f1cs_ccx/%s", key );
++				tex = gRenderAPI.GL_CreateTexture( uniq, tw, th, rgba, (texFlags_t)0 );
++				free( rgba );
++			}
++		}
++	}
++	if( f ) gEngfuncs.COM_FreeFile( f );
++	strlcpy( m_CcxTex[m_iCcxTex].name, key, sizeof( m_CcxTex[0].name ));
++	m_CcxTex[m_iCcxTex].tex = tex; m_CcxTex[m_iCcxTex].w = tw; m_CcxTex[m_iCcxTex].h = th; m_iCcxTex++;
++	*w = tw; *h = th;
++	return tex;
++}
++
++// silah modeli cizilmeden once (apply=true) el dokularini degistir, sonra (apply=false) geri koy
++void CHudMetaUI::ViewmodelHands( void *studiohdr, struct model_s *mdl, bool apply )
++{
++	studiohdr_t *hdr = (studiohdr_t *)studiohdr;
++	if( !apply )
++	{
++		for( int i = 0; i < m_iSwapped; i++ )
++		{
++			*m_Swapped[i].pindex = m_Swapped[i].orig;
++			if( m_Swapped[i].pw ) { *m_Swapped[i].pw = m_Swapped[i].ow; *m_Swapped[i].ph = m_Swapped[i].oh; }
++		}
++		m_iSwapped = 0;
++		return;
++	}
++	m_iSwapped = 0;
++	if( !hud_metaui_hands ) hud_metaui_hands = CVAR_CREATE( "hud_metaui_hands", "1", FCVAR_ARCHIVE );
++	if( !hdr || !mdl ) return;
++	if( strstr( mdl->name, "/ccx/" ))
++	{	// CCX: el dokulari silah dosyalarinda 8x8 yer tutucu; gercegi gfx/metaui/ccxtex/<ozet>.bin (tum silahlarda ortak)
++		mstudiotexture_t *pt = (mstudiotexture_t *)( (byte *)hdr + hdr->textureindex );
++		for( int i = 0; i < hdr->numtextures && m_iSwapped < 64; i++ )
++		{
++			if( strncmp( pt[i].name, "ccxh_", 5 )) continue;
++			int w = 0, hh = 0, t = CcxBankTexture( pt[i].name, &w, &hh );
++			if( t <= 0 ) continue;
++			m_Swapped[m_iSwapped].pindex = &pt[i].index; m_Swapped[m_iSwapped].orig = pt[i].index;
++			m_Swapped[m_iSwapped].pw = &pt[i].width; m_Swapped[m_iSwapped].ow = pt[i].width;
++			m_Swapped[m_iSwapped].ph = &pt[i].height; m_Swapped[m_iSwapped].oh = pt[i].height;
++			pt[i].index = t; pt[i].width = w; pt[i].height = hh;
++			m_iSwapped++;
++		}
++		return;		// CCX elleri karaktere ozel cizilmis: boyama yok
++	}
++	if( hud_metaui_hands->value == 0.0f ) return;
++	cl_entity_t *local = gEngfuncs.GetLocalPlayer();
++	if( !local ) return;
++	hud_player_info_t info; memset( &info, 0, sizeof( info ) );
++	gEngfuncs.pfnGetPlayerInfo( ( g_iUser1 && g_iUser2 >= 1 && g_iUser2 <= MAX_PLAYERS ) ? g_iUser2 : local->index, &info );
++	if( !info.model || !info.model[0] ) return;
++	const HandInfo *hi = FindHands( info.model );
++	if( !hi ) return;
++	mstudiotexture_t *ptex = (mstudiotexture_t *)( (byte *)hdr + hdr->textureindex );
++	for( int i = 0; i < hdr->numtextures && m_iSwapped < 64; i++ )
++	{
++		if( !IsHandTexture( ptex[i].name ) ) continue;
++		char key[160];
++		snprintf( key, sizeof( key ), "%s|%s|%s", hi->model, mdl->name, ptex[i].name );
++		int t = -1;
++		for( int c = 0; c < m_iHandCache; c++ ) if( !strcmp( m_HandCache[c].key, key ) ) { t = m_HandCache[c].tex; break; }
++		if( t < 0 )
++		{
++			t = MakeHandTexture( mdl->name, ptex[i].name, hi );
++			if( m_iHandCache < METAUI_HANDCACHE )
++			{
++				strlcpy( m_HandCache[m_iHandCache].key, key, sizeof( m_HandCache[0].key ) );
++				m_HandCache[m_iHandCache].tex = t; m_iHandCache++;
++			}
++		}
++		if( t <= 0 ) continue;
++		m_Swapped[m_iSwapped].pindex = &ptex[i].index;
++		m_Swapped[m_iSwapped].orig = ptex[i].index;
++		m_Swapped[m_iSwapped].pw = m_Swapped[m_iSwapped].ph = NULL;
++		ptex[i].index = t;
++		m_iSwapped++;
++	}
++}
++
++// =====================================================================================
++// ISABET ISARETI + UCAN HASAR SAYILARI + KILLCAM (donma kamerasi + oldureni karti) + CSO SKOR TABLOSU
++// Sunucu (f1cs_dmg):  metaui_hit <hasar> <kafa 0/1> <kurban>
++//                     metaui_killer <olduren> <can> <zirh> <verdigin> <isabet> <aldigin> <isabet>
++// =====================================================================================
++static cvar_t *hud_metaui_hit, *hud_metaui_dmgnum, *hud_metaui_killcam;
++
++static void __CmdMetaUIHit( void )
++{
++	gHUD.m_MetaUI.OnHit( atoi( gEngfuncs.Cmd_Argv( 1 ) ), atoi( gEngfuncs.Cmd_Argv( 2 ) ), atoi( gEngfuncs.Cmd_Argv( 3 ) ) );
++}
++
++static void __CmdMetaUIKiller( void )
++{
++	int v[7];
++	for( int i = 0; i < 7; i++ ) v[i] = atoi( gEngfuncs.Cmd_Argv( i + 1 ) );
++	gHUD.m_MetaUI.OnKillerInfo( v );
++}
++
++// sunucu (f1cs_dmg): metaui_mvp <kazanan 1=T 2=CT 0=berabere> <mvp id|0> <tur 0 kill,1 kurdu,2 cozdu> <kill> <hasar> <hs> <sebep>
++static void __CmdMetaUIMvp( void )
++{
++	int v[7];
++	for( int i = 0; i < 7; i++ ) v[i] = atoi( gEngfuncs.Cmd_Argv( i + 1 ));
++	gHUD.m_MetaUI.OnMvp( v );
++}
++
++void CHudMetaUI::OnMvp( const int *v )
++{
++	m_Mvp.time = gHUD.m_flTime;
++	m_Mvp.winner = v[0]; m_Mvp.id = v[1]; m_Mvp.kind = v[2];
++	m_Mvp.kills = v[3]; m_Mvp.dmg = v[4]; m_Mvp.hs = v[5]; m_Mvp.reason = v[6];
++	m_Mvp.name[0] = m_Mvp.model[0] = 0;
++	if( m_Mvp.id >= 1 && m_Mvp.id <= MAX_PLAYERS && g_PlayerInfoList[m_Mvp.id].name )
++	{
++		strlcpy( m_Mvp.name, g_PlayerInfoList[m_Mvp.id].name, sizeof( m_Mvp.name ));
++		hud_player_info_t info; memset( &info, 0, sizeof( info ));
++		gEngfuncs.pfnGetPlayerInfo( m_Mvp.id, &info );
++		if( info.model ) strlcpy( m_Mvp.model, info.model, sizeof( m_Mvp.model ));
++		m_Mvp.team = g_PlayerExtraInfo[m_Mvp.id].teamnumber;
++	}
++	else m_Mvp.id = 0;
++}
++
++void CHudMetaUI::InitExtras( void )
++{
++	hud_metaui_hit     = CVAR_CREATE( "hud_metaui_hit", "1", FCVAR_ARCHIVE );
++	hud_metaui_dmgnum  = CVAR_CREATE( "hud_metaui_dmgnum", "1", FCVAR_ARCHIVE );
++	hud_metaui_killcam = CVAR_CREATE( "hud_metaui_killcam", "1", FCVAR_ARCHIVE );
++	hud_metaui_announce = CVAR_CREATE( "hud_metaui_announce", "1", FCVAR_ARCHIVE );
++	gEngfuncs.pfnAddCommand( "metaui_hit", __CmdMetaUIHit );
++	gEngfuncs.pfnAddCommand( "metaui_killer", __CmdMetaUIKiller );
++	gEngfuncs.pfnAddCommand( "metaui_mvp", __CmdMetaUIMvp );
++	m_Mvp.time = -100.0f;
++	memset( m_Dmg, 0, sizeof( m_Dmg ) );
++	m_flHitTime = m_flKillMarkTime = -100.0f;
++	m_iKcKiller = 0; m_KcInfo.killer = 0;
++}
++
++void CHudMetaUI::OnHit( int dmg, int hs, int victim )
++{
++	if( dmg <= 0 ) return;
++	m_flHitTime = gHUD.m_flTime;
++	m_bHitHS = hs != 0;
++	if( !hud_metaui_dmgnum || hud_metaui_dmgnum->value == 0.0f ) return;
++	cl_entity_t *ent = ( victim >= 1 && victim <= MAX_PLAYERS ) ? gEngfuncs.GetEntityByIndex( victim ) : NULL;
++	if( !ent ) return;
++	// pompali saçmalari: ayni kurbana cok kisa surede gelenleri birlestir
++	for( int i = 0; i < METAUI_DMGNUM; i++ )
++	{
++		DmgNum &d = m_Dmg[i];
++		if( d.victim == victim && gHUD.m_flTime - d.time < 0.15f && gHUD.m_flTime >= d.time )
++		{
++			d.dmg += dmg; d.hs = d.hs || hs; d.time = gHUD.m_flTime;
++			return;
++		}
++	}
++	int slot = 0;
++	for( int i = 1; i < METAUI_DMGNUM; i++ ) if( m_Dmg[i].time < m_Dmg[slot].time ) slot = i;
++	DmgNum &d = m_Dmg[slot];
++	d.time = gHUD.m_flTime; d.dmg = dmg; d.hs = hs != 0; d.victim = victim;
++	d.pos[0] = ent->origin[0]; d.pos[1] = ent->origin[1]; d.pos[2] = ent->origin[2] + ( hs ? 30.0f : 14.0f );
++	d.jx = (float)( ( rand() % 41 ) - 20 ) / 20.0f;		// -1..1 kucuk yana kayma
++}
++
++void CHudMetaUI::OnKillerInfo( const int *v )
++{
++	m_KcInfo.killer = v[0]; m_KcInfo.hp = v[1]; m_KcInfo.armor = v[2];
++	m_KcInfo.given = v[3]; m_KcInfo.givenHits = v[4]; m_KcInfo.taken = v[5]; m_KcInfo.takenHits = v[6];
++	m_KcInfo.time = gHUD.m_flTime;
++}
++
++void CHudMetaUI::OnLocalKilled( int killer, int headshot, const char *weapon )
++{
++	m_iKcKiller = killer;
++	m_flKcTime = gHUD.m_flTime;
++	m_bKcHS = headshot != 0;
++	strlcpy( m_szKcWeapon, weapon ? weapon : "", sizeof( m_szKcWeapon ) );
++	m_bKcStart = false;
++	m_bKcPos = false;
++	m_bKcEye = false;
++	{	// olum aninda goz konumu (izleyiciye gecilirse kamera burada kalir)
++		cl_entity_t *me = gEngfuncs.GetLocalPlayer();
++		if( me ) { m_vKcEye[0] = me->origin[0]; m_vKcEye[1] = me->origin[1]; m_vKcEye[2] = me->origin[2] + 17.0f; m_bKcEye = true; }
++	}
++	m_flKcDist = -1;
++	cl_entity_t *ent = gEngfuncs.GetEntityByIndex( killer ), *local = gEngfuncs.GetLocalPlayer();
++	if( ent && local && ent->curstate.messagenum == local->curstate.messagenum )
++	{
++		m_vKcPos[0] = ent->origin[0]; m_vKcPos[1] = ent->origin[1]; m_vKcPos[2] = ent->origin[2] + 20.0f;
++		m_bKcPos = true;
++		float dx = ent->origin[0] - local->origin[0], dy = ent->origin[1] - local->origin[1], dz = ent->origin[2] - local->origin[2];
++		m_flKcDist = sqrtf( dx * dx + dy * dy + dz * dz ) * 0.0254f;	// birim -> metre
++	}
++}
++
++// olduysen kamera yavasca oldurene doner (V_CalcRefdef sonunda cagrilir)
++void CHudMetaUI::KillcamView( float *vieworg, float *viewangles, bool spectating )
++{
++	if( !hud_metaui_killcam || hud_metaui_killcam->value == 0.0f || !m_iKcKiller ) return;
++	float age = gHUD.m_flTime - m_flKcTime;
++	if( age < 0 || age > ( spectating ? 4.5f : 8.0f )) return;
++	// sunucu oluyu hemen izleyici kamerasina alir: ilk saniyelerde kamerayi olunen yerde tut
++	if( !spectating ) { m_vKcEye[0] = vieworg[0]; m_vKcEye[1] = vieworg[1]; m_vKcEye[2] = vieworg[2]; m_bKcEye = true; }
++	else
++	{
++		if( !m_bKcEye ) return;
++		vieworg[0] = m_vKcEye[0]; vieworg[1] = m_vKcEye[1]; vieworg[2] = m_vKcEye[2];
++	}
++	cl_entity_t *ent = gEngfuncs.GetEntityByIndex( m_iKcKiller ), *local = gEngfuncs.GetLocalPlayer();
++	if( ent && local && ent->curstate.messagenum == local->curstate.messagenum && ent->player )
++	{
++		m_vKcPos[0] = ent->origin[0]; m_vKcPos[1] = ent->origin[1]; m_vKcPos[2] = ent->origin[2] + 20.0f;
++		m_bKcPos = true;
++	}
++	if( !m_bKcPos ) return;
++	if( !m_bKcStart ) { m_flKcStart[0] = viewangles[0]; m_flKcStart[1] = viewangles[1]; m_bKcStart = true; }
++	float dx = m_vKcPos[0] - vieworg[0], dy = m_vKcPos[1] - vieworg[1], dz = m_vKcPos[2] - vieworg[2];
++	float yaw = atan2f( dy, dx ) * ( 180.0f / M_PI );
++	float pitch = -atan2f( dz, sqrtf( dx * dx + dy * dy ) ) * ( 180.0f / M_PI );
++	float t = ( age - 0.25f ) / 0.7f;			// olum anini kisa goster, sonra don
++	if( t < 0 ) t = 0; if( t > 1 ) t = 1;
++	t = t * t * ( 3 - 2 * t );
++	float dyaw = yaw - m_flKcStart[1];
++	while( dyaw > 180 ) dyaw -= 360;
++	while( dyaw < -180 ) dyaw += 360;
++	viewangles[0] = m_flKcStart[0] + ( pitch - m_flKcStart[0] ) * t;
++	viewangles[1] = m_flKcStart[1] + dyaw * t;
++	viewangles[2] = viewangles[2] * ( 1 - t );
++
++	// yakinlastirma: gorus acisi daraltilir (kamera yerinden oynamaz -> duvara girmez); KillcamFov
++	m_flKcDistNow = sqrtf( dx * dx + dy * dy + dz * dz );
++}
++
++// killcam yakinlastirma: HUD_UpdateClientData'da cdata->fov yerine
++int CHudMetaUI::KillcamFov( int fov )
++{
++	if( !hud_metaui_killcam || hud_metaui_killcam->value == 0.0f || !m_iKcKiller || !m_bKcPos ) return fov;
++	if( gHUD.m_Health.m_iHealth > 0 && !gHUD.m_fPlayerDead ) return fov;
++	float age = gHUD.m_flTime - m_flKcTime;
++	if( age < 0.9f || age > 4.5f || m_flKcDistNow < 200.0f ) return fov;
++	float base = fov > 0 ? (float)fov : 90.0f;
++	float want = base * 280.0f / m_flKcDistNow;		// oldureni ~ayni boyda goster
++	if( want < 25.0f ) want = 25.0f;
++	if( want > base ) return fov;
++	float z = ( age - 0.9f ) / 0.8f, out = age > 4.0f ? ( 4.5f - age ) / 0.5f : 1.0f;
++	if( z > 1 ) z = 1;
++	z = z * z * ( 3 - 2 * z ) * out;
++	return (int)( base + ( want - base ) * z );
++}
++
++void CHudMetaUI::Line( float x0, float y0, float x1, float y1, float th, float r, float g, float b, float a )
++{
++	if( !gHUD.m_WhiteTex ) return;
++	float dx = x1 - x0, dy = y1 - y0, l = sqrtf( dx * dx + dy * dy );
++	if( l <= 0 ) return;
++	float nx = -dy / l * th * 0.5f, ny = dx / l * th * 0.5f;
++	gRenderAPI.GL_SelectTexture( 0 );
++	gRenderAPI.GL_Bind( 0, gHUD.m_WhiteTex );
++	gEngfuncs.pTriAPI->RenderMode( kRenderTransAlpha );
++	gEngfuncs.pTriAPI->Color4f( r, g, b, a );
++	gEngfuncs.pTriAPI->Begin( TRI_QUADS );
++	gEngfuncs.pTriAPI->TexCoord2f( 0.5f, 0.5f ); gEngfuncs.pTriAPI->Vertex3f( x0 + nx, y0 + ny, 0 );
++	gEngfuncs.pTriAPI->TexCoord2f( 0.5f, 0.5f ); gEngfuncs.pTriAPI->Vertex3f( x1 + nx, y1 + ny, 0 );
++	gEngfuncs.pTriAPI->TexCoord2f( 0.5f, 0.5f ); gEngfuncs.pTriAPI->Vertex3f( x1 - nx, y1 - ny, 0 );
++	gEngfuncs.pTriAPI->TexCoord2f( 0.5f, 0.5f ); gEngfuncs.pTriAPI->Vertex3f( x0 - nx, y0 - ny, 0 );
++	gEngfuncs.pTriAPI->End();
++}
++
++void CHudMetaUI::DrawHitMarker( float k )
++{
++	if( !hud_metaui_hit || hud_metaui_hit->value == 0.0f ) return;
++	float now = gHUD.m_flTime;
++	bool kill = now - m_flKillMarkTime >= 0 && now - m_flKillMarkTime < 0.55f;
++	float age = kill ? now - m_flKillMarkTime : now - m_flHitTime;
++	float dur = kill ? 0.55f : 0.32f;
++	if( age < 0 || age > dur ) return;
++	float a = 1.0f - age / dur; a = a * a * ( 3 - 2 * a );
++	float cx = TrueWidth * 0.5f, cy = TrueHeight * 0.5f;
++	float gap = ( kill ? 7 : 6 ) * k + ( kill ? age * 18 * k : 0 ), len = ( kill ? 11 : 8 ) * k, th = ( kill ? 3.0f : 2.2f ) * k;
++	float r = 1, g = 1, b = 1;
++	if( kill ) { g = 0.22f; b = 0.18f; }
++	else if( m_bHitHS ) { g = 0.82f; b = 0.2f; }
++	static const float d[4][2] = { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } };
++	for( int i = 0; i < 4; i++ )
++	{
++		float sx = d[i][0] * 0.7071f, sy = d[i][1] * 0.7071f;
++		// golge + renk
++		Line( cx + sx * gap, cy + sy * gap + 1, cx + sx * ( gap + len ), cy + sy * ( gap + len ) + 1, th + 1.5f * k, 0, 0, 0, a * 0.45f );
++		Line( cx + sx * gap, cy + sy * gap, cx + sx * ( gap + len ), cy + sy * ( gap + len ), th, r, g, b, a );
++	}
++}
++
++void CHudMetaUI::DrawDamageNumbers( float k )
++{
++	if( !hud_metaui_dmgnum || hud_metaui_dmgnum->value == 0.0f ) return;
++	const float LIFE = 1.0f;
++	for( int i = 0; i < METAUI_DMGNUM; i++ )
++	{
++		DmgNum &d = m_Dmg[i];
++		if( d.dmg <= 0 ) continue;
++		float age = gHUD.m_flTime - d.time;
++		if( age < 0 || age > LIFE ) { if( age > LIFE ) d.dmg = 0; continue; }
++		float w[3] = { d.pos[0], d.pos[1], d.pos[2] + 8.0f + age * 34.0f }, s[3];
++		if( gEngfuncs.pTriAPI->WorldToScreen( w, s ) ) continue;	// arkada
++		float x = ( 1.0f + s[0] ) * TrueWidth * 0.5f + d.jx * 26 * k * ( 0.3f + age );
++		float y = ( 1.0f - s[1] ) * TrueHeight * 0.5f;
++		float a = age > LIFE - 0.35f ? ( LIFE - age ) / 0.35f : 1.0f;
++		float pop = age < 0.12f ? 1.35f - 0.35f * ( age / 0.12f ) : 1.0f;
++		float h = ( d.hs ? 30 : 24 ) * k * pop;
++		float r = 1, g = 1, b = 1;
++		if( d.hs ) { g = 0.8f; b = 0.18f; }
++		else if( d.dmg >= 60 ) { g = 0.55f; b = 0.35f; }
++		Number( d.dmg, x + 1.5f * k, y + 1.5f * k, h, 2, 0, 0, 0, a * 0.6f );	// golge
++		Number( d.dmg, x, y, h, 2, r, g, b, a );
++	}
++}
++
++static void TeamRGB( int team, int &r, int &g, int &b )
++{
++	if( team == TEAM_TERRORIST ) { r = 235; g = 85; b = 70; }
++	else if( team == TEAM_CT ) { r = 95; g = 160; b = 245; }
++	else { r = 200; g = 200; b = 200; }
++}
++
++// tur sonu: kazanan takim bandi + MVP karti (CS:GO / CSO tarzi)
++void CHudMetaUI::DrawMvp( float k )
++{
++	float age = gHUD.m_flTime - m_Mvp.time;
++	const float LIFE = 5.5f;
++	if( age < 0 || age > LIFE ) return;
++	float a = age < 0.3f ? age / 0.3f : ( age > LIFE - 0.5f ? ( LIFE - age ) / 0.5f : 1.0f );
++	float slide = age < 0.35f ? ( 1.0f - age / 0.35f ) : 0.0f;
++	const float W = (float)TrueWidth;
++	float bw = 660 * k, x = ( W - bw ) / 2, y = 150 * k - slide * 30 * k;
++	int tr, tg, tb;
++	TeamRGB( m_Mvp.winner == 1 ? TEAM_TERRORIST : m_Mvp.winner == 2 ? TEAM_CT : 0, tr, tg, tb );
++	int A = (int)( 255 * a );
++
++	// kazanan bandi
++	float bh = 62 * k;
++	Box( x, y, bw, bh, tr / 3, tg / 3, tb / 3, (int)( 225 * a ));
++	Box( x, y, bw, 3 * k, tr, tg, tb, A );
++	Box( x, y + bh - 2 * k, bw, 2 * k, tr, tg, tb, (int)( 160 * a ));
++	const char *title = m_Mvp.winner == 1 ? "TERRORISTS WIN" : m_Mvp.winner == 2 ? "COUNTER-TERRORISTS WIN" : "ROUND DRAW";
++	Text( x + bw / 2, y + 8 * k, title, (int)( 255 * a ), (int)( 255 * a ), (int)( 255 * a ), 1, 30 * k );
++	static const char *R[] = { "", "All enemies eliminated", "Target bombed", "Bomb defused", "Target saved",
++		"Hostages not rescued", "Hostages rescued", "VIP escaped", "VIP assassinated", "VIP did not escape" };
++	if( m_Mvp.reason > 0 && m_Mvp.reason < (int)( sizeof( R ) / sizeof( R[0] )))
++		Text( x + bw / 2, y + 40 * k, R[m_Mvp.reason], (int)( 200 * a ), (int)( 200 * a ), (int)( 205 * a ), 1, 15 * k );
++	if( !m_Mvp.id ) return;
++
++	// MVP karti
++	float cy = y + bh + 6 * k, ch = 136 * k;
++	Box( x, cy, bw, ch, 10, 11, 15, (int)( 220 * a ));
++	Box( x, cy, 4 * k, ch, 255, 200, 60, A );
++	float px = x + 18 * k, pw = 99 * k * 1.0f, ph = 116 * k * 1.0f, py = cy + ( ch - ph ) / 2;
++	Pic( m_hGlow, px - 40 * k, py - 30 * k, pw + 80 * k, ph + 60 * k, a * 0.55f, kRenderTransAdd );
++	if( m_Mvp.model[0] )
++	{
++		char path[96]; snprintf( path, sizeof( path ), METAUI_PATH "portrait/%s.tga", m_Mvp.model );
++		int pt = CachedTex( path );
++		if( pt ) { Box( px, py, pw, ph, 30, 31, 38, A ); Pic( pt, px, py, pw, ph, a ); }
++	}
++	float tx = px + pw + 22 * k;
++	// MVP rozeti
++	Box( tx, cy + 16 * k, 58 * k, 24 * k, 255, 200, 60, A );
++	Box( tx + 2 * k, cy + 18 * k, 54 * k, 20 * k, 40, 30, 8, A );
++	Text( tx + 29 * k, cy + 19 * k, "MVP", (int)( 255 * a ), (int)( 205 * a ), (int)( 70 * a ), 1, 17 * k );
++	int nr, ng, nb; TeamRGB( m_Mvp.team, nr, ng, nb );
++	Text( tx + 70 * k, cy + 14 * k, m_Mvp.name, (int)( nr * a ), (int)( ng * a ), (int)( nb * a ), 0, 28 * k );
++	const char *why = m_Mvp.kind == 1 ? "Planted the bomb" : m_Mvp.kind == 2 ? "Defused the bomb" : "Most eliminations";
++	Text( tx, cy + 50 * k, why, (int)( 215 * a ), (int)( 215 * a ), (int)( 220 * a ), 0, 17 * k );
++	// istatistikler: KILL / HS / HASAR
++	float sy = cy + 82 * k, sx = tx;
++	const char *lab[3] = { "KILLS", "HEADSHOTS", "DAMAGE" };
++	int val[3] = { m_Mvp.kills, m_Mvp.hs, m_Mvp.dmg };
++	for( int i = 0; i < 3; i++ )
++	{
++		Text( sx, sy, lab[i], (int)( 140 * a ), (int)( 140 * a ), (int)( 150 * a ), 0, 13 * k );
++		Number( val[i], sx, sy + 17 * k, 26 * k, 0, 1, i == 1 ? 0.82f : 1, i == 1 ? 0.3f : 1, a );
++		sx += 130 * k;
++	}
++}
++
++// olunce: oldureni karti (CSO / CS:GO tarzi)
++void CHudMetaUI::DrawKillcam( float k )
++{
++	if( !m_iKcKiller || !hud_metaui_killcam || hud_metaui_killcam->value == 0.0f ) return;
++	float age = gHUD.m_flTime - m_flKcTime;
++	if( age < 0.35f || age > 9.0f ) return;
++	if( gHUD.m_Health.m_iHealth > 0 && !gHUD.m_fPlayerDead ) return;
++	if( gHUD.m_flTime - m_Mvp.time >= 0 && gHUD.m_flTime - m_Mvp.time < 5.5f ) return;	// tur sonu ekrani ustte
++	int killer = m_iKcKiller;
++	if( !g_PlayerInfoList[killer].name ) return;
++	float a = age < 0.6f ? ( age - 0.35f ) / 0.25f : ( age > 8.4f ? ( 9.0f - age ) / 0.6f : 1.0f );
++	const float W = (float)TrueWidth, H = (float)TrueHeight;
++	float cw = 560 * k, ch = 136 * k, x = ( W - cw ) / 2, y = H - ch - ( g_iUser1 ? 230 : 120 ) * k;	// izleyicide alt cubugun ustu
++	int tr, tg, tb; TeamRGB( g_PlayerExtraInfo[killer].teamnumber, tr, tg, tb );
++
++	Box( x, y, cw, ch, 10, 11, 15, (int)( 215 * a ) );
++	Box( x, y, cw, 3 * k, tr, tg, tb, (int)( 255 * a ) );
++	// portre
++	hud_player_info_t info; memset( &info, 0, sizeof( info ) );
++	gEngfuncs.pfnGetPlayerInfo( killer, &info );
++	float px = x + 10 * k;
++	if( info.model && info.model[0] )
++	{
++		char path[96]; snprintf( path, sizeof( path ), METAUI_PATH "portrait/%s.tga", info.model );
++		int pt = CachedTex( path );
++		if( pt ) { Box( px, y + 12 * k, 99 * k * 0.98f, 116 * k * 0.98f, tr / 4, tg / 4, tb / 4, (int)( 200 * a ) ); Pic( pt, px, y + 12 * k, 99 * k * 0.98f, 116 * k * 0.98f, a ); }
++	}
++	float tx = px + 110 * k;
++	int c = (int)( 255 * a );
++	Text( tx, y + 12 * k, "KILLED BY", (int)( 150 * a ), (int)( 150 * a ), (int)( 160 * a ), 0, 14 * k );
++	Text( tx, y + 30 * k, g_PlayerInfoList[killer].name, (int)( tr * a ), (int)( tg * a ), (int)( tb * a ), 0, 28 * k );
++
++	// silah + headshot + mesafe (sag)
++	char wn[48]; snprintf( wn, sizeof( wn ), "weapon_%s", m_szKcWeapon );
++	const char *img = WeaponImage( wn );
++	float wx = x + cw - 200 * k, wy = y + 14 * k;
++	if( img )
++	{
++		char path[96]; snprintf( path, sizeof( path ), METAUI_PATH "weapons/%s.tga", img );
++		int wt = CachedTex( path );
++		if( wt ) Pic( wt, wx, wy, 188 * k, 47 * k, a );
++	}
++	else if( m_szKcWeapon[0] )
++		Text( wx + 94 * k, wy + 12 * k, m_szKcWeapon, c, c, c, 1, 20 * k );
++	char sub[64]; sub[0] = 0;
++	if( m_flKcDist >= 0 ) snprintf( sub, sizeof( sub ), "%.0f m", m_flKcDist );
++	if( m_bKcHS )
++	{
++		Box( wx, wy + 54 * k, 98 * k, 22 * k, 200, 40, 35, (int)( 230 * a ) );
++		Text( wx + 49 * k, wy + 57 * k, "HEADSHOT", c, c, c, 1, 15 * k );
++	}
++	if( sub[0] ) Text( wx + 188 * k, wy + 57 * k, sub, (int)( 200 * a ), (int)( 200 * a ), (int)( 200 * a ), 2, 16 * k );
++
++	// oldurenin kalan cani + hasar ozeti (sunucudan)
++	bool info2 = m_KcInfo.killer == killer && fabsf( m_KcInfo.time - m_flKcTime ) < 3.0f;
++	float ry = y + 72 * k;
++	if( info2 )
++	{
++		float cs = 14 * k, ct = 4 * k, hy = ry + 4 * k;
++		Box( tx, hy + ( 26 * k - ct ) / 2, cs, ct, 255, 255, 255, (int)( 230 * a ) );
++		Box( tx + ( cs - ct ) / 2, hy + ( 26 * k - cs ) / 2, ct, cs, 255, 255, 255, (int)( 230 * a ) );
++		float hr = 1, hg = 1, hb = 1;
++		if( m_KcInfo.hp <= 25 ) { hg = 0.35f; hb = 0.3f; }
++		float nw = Number( m_KcInfo.hp, tx + cs + 6 * k, hy, 26 * k, 0, hr, hg, hb, a );
++		float ax = tx + cs + 6 * k + nw + 18 * k;
++		Text( ax, hy + 5 * k, "ARMOR", (int)( 150 * a ), (int)( 150 * a ), (int)( 160 * a ), 0, 14 * k );
++		Number( m_KcInfo.armor, ax + 56 * k, hy + 3 * k, 22 * k, 0, 1, 1, 1, a );
++		char line[96];
++		snprintf( line, sizeof( line ), "Damage given %d (%d)   taken %d (%d)", m_KcInfo.given, m_KcInfo.givenHits, m_KcInfo.taken, m_KcInfo.takenHits );
++		Text( tx, ry + 36 * k, line, (int)( 205 * a ), (int)( 205 * a ), (int)( 210 * a ), 0, 15 * k );
++	}
++}
++
++// ---------------- CSO SKOR TABLOSU ----------------
++struct SbRow { int idx, frags, deaths; };
++
++int CHudMetaUI::DrawScoreboard( void )
++{
++	if( !IsActive() ) return 0;
++	const float W = (float)TrueWidth, H = (float)TrueHeight;
++	float k = H / 1080.0f; if( k < 0.8f ) k = 0.8f;
++	if( hud_metaui_scale && hud_metaui_scale->value > 0 ) k *= hud_metaui_scale->value;
++
++	float pw = 1180 * k; if( pw > W - 24 ) pw = W - 24;
++	float x0 = ( W - pw ) / 2, y0 = 96 * k;
++	int me = gHUD.m_Scoreboard.m_iPlayerNum;
++	int myTeam = g_PlayerExtraInfo[me].teamnumber;
++
++	// takim skorlari (TeamScore = kazanilan round)
++	int score[3] = { 0, 0, 0 };
++	for( int j = 0; j <= MAX_TEAMS; j++ )
++	{
++		if( !g_TeamInfo[j].name[0] || !g_TeamInfo[j].scores_overriden ) continue;
++		if( !strcasecmp( g_TeamInfo[j].name, "CT" ) ) score[1] = g_TeamInfo[j].frags;
++		else if( !strcasecmp( g_TeamInfo[j].name, "TERRORIST" ) ) score[2] = g_TeamInfo[j].frags;
++	}
++	// oyuncular
++	SbRow rows[2][MAX_PLAYERS]; int n[2] = { 0, 0 }, alive[2] = { 0, 0 };
++	char specs[256]; specs[0] = 0;
++	for( int i = 1; i <= MAX_PLAYERS; i++ )
++	{
++		if( !g_PlayerInfoList[i].name || !g_PlayerInfoList[i].name[0] ) continue;
++		int t = g_PlayerExtraInfo[i].teamnumber;
++		int col = t == TEAM_CT ? 0 : t == TEAM_TERRORIST ? 1 : -1;
++		if( col < 0 )
++		{
++			if( strlen( specs ) < sizeof( specs ) - 40 )
++			{
++				if( specs[0] ) strlcat( specs, ", ", sizeof( specs ) );
++				strlcat( specs, g_PlayerInfoList[i].name, sizeof( specs ) );
++			}
++			continue;
++		}
++		SbRow &r = rows[col][n[col]++];
++		r.idx = i; r.frags = g_PlayerExtraInfo[i].frags; r.deaths = g_PlayerExtraInfo[i].deaths;
++		if( !g_PlayerExtraInfo[i].dead ) alive[col]++;
++	}
++	for( int c = 0; c < 2; c++ )	// sirala: kill cok, olum az
++		for( int a = 1; a < n[c]; a++ )
++			for( int b = a; b > 0; b-- )
++			{
++				SbRow &p = rows[c][b - 1], &q = rows[c][b];
++				if( q.frags > p.frags || ( q.frags == p.frags && q.deaths < p.deaths ) ) { SbRow t = p; p = q; q = t; }
++				else break;
++			}
++
++	// ust bant: CT skor | harita | T skor
++	float hh = 74 * k;
++	Box( x0, y0, pw, hh, 10, 11, 15, 225 );
++	Box( x0, y0, pw / 2, 3 * k, 95, 160, 245, 255 );
++	Box( x0 + pw / 2, y0, pw / 2, 3 * k, 235, 85, 70, 255 );
++	char map[64] = "";
++	{
++		const char *lvl = gEngfuncs.pfnGetLevelName();
++		if( lvl && *lvl ) { const char *b = strrchr( lvl, '/' ); strlcpy( map, b ? b + 1 : lvl, sizeof( map ) ); char *d = strrchr( map, '.' ); if( d ) *d = 0; }
++	}
++	Text( x0 + pw / 2, y0 + 12 * k, map, 235, 235, 235, 1, 22 * k );
++	Text( x0 + pw / 2, y0 + 42 * k, gHUD.m_szServerName[0] ? gHUD.m_szServerName : "F1CS", 140, 140, 150, 1, 14 * k );
++	Text( x0 + 20 * k, y0 + 14 * k, "COUNTER-TERRORISTS", 95, 160, 245, 0, 20 * k );
++	char sub[48]; snprintf( sub, sizeof( sub ), "%d / %d alive", alive[0], n[0] );
++	Text( x0 + 20 * k, y0 + 42 * k, sub, 150, 150, 160, 0, 14 * k );
++	Number( score[1], x0 + pw / 2 - 110 * k, y0 + 14 * k, 46 * k, 1, 0.45f, 0.7f, 1.0f, 1 );
++	Text( x0 + pw - 20 * k, y0 + 14 * k, "TERRORISTS", 235, 85, 70, 2, 20 * k );
++	snprintf( sub, sizeof( sub ), "%d / %d alive", alive[1], n[1] );
++	Text( x0 + pw - 20 * k, y0 + 42 * k, sub, 150, 150, 160, 2, 14 * k );
++	Number( score[2], x0 + pw / 2 + 110 * k, y0 + 14 * k, 46 * k, 0, 1.0f, 0.42f, 0.35f, 1 );
++
++	// iki sutun
++	float gap = 10 * k, cw = ( pw - gap ) / 2, rh = 32 * k, ty = y0 + hh + 8 * k;
++	int maxRows = n[0] > n[1] ? n[0] : n[1]; if( maxRows < 5 ) maxRows = 5;
++	for( int c = 0; c < 2; c++ )
++	{
++		float cx = x0 + c * ( cw + gap );
++		int team = c == 0 ? TEAM_CT : TEAM_TERRORIST;
++		int tr, tg, tb; TeamRGB( team, tr, tg, tb );
++		bool mine = team == myTeam;
++		// baslik
++		Box( cx, ty, cw, 28 * k, tr / 3, tg / 3, tb / 3, 220 );
++		float colK = cx + cw - 190 * k, colD = cx + cw - 140 * k, colM = cx + cw - 82 * k, colP = cx + cw - 14 * k;
++		Text( cx + 50 * k, ty + 6 * k, "NAME", 220, 220, 225, 0, 14 * k );
++		Text( colK, ty + 6 * k, "K", 220, 220, 225, 1, 14 * k );
++		Text( colD, ty + 6 * k, "D", 220, 220, 225, 1, 14 * k );
++		if( mine ) Text( colM, ty + 6 * k, "$", 220, 220, 225, 1, 14 * k );
++		Text( colP, ty + 6 * k, "PING", 220, 220, 225, 2, 14 * k );
++		float ry = ty + 30 * k;
++		for( int r = 0; r < maxRows; r++, ry += rh + 2 * k )
++		{
++			bool me_row = r < n[c] && rows[c][r].idx == me;
++			if( me_row ) { Box( cx, ry, cw, rh, 120, 92, 24, 215 ); Box( cx, ry, 4 * k, rh, 255, 200, 60, 255 ); }
++			else Box( cx, ry, cw, rh, ( r & 1 ) ? 24 : 16, ( r & 1 ) ? 25 : 17, ( r & 1 ) ? 31 : 22, 200 );
++			if( r >= n[c] ) continue;
++			int i = rows[c][r].idx;
++			bool dead = g_PlayerExtraInfo[i].dead;
++			// kucuk portre
++			hud_player_info_t info; memset( &info, 0, sizeof( info ) );
++			gEngfuncs.pfnGetPlayerInfo( i, &info );
++			if( info.model && info.model[0] )
++			{
++				char path[96]; snprintf( path, sizeof( path ), METAUI_PATH "portrait/%s.tga", info.model );
++				int pt = CachedTex( path );
++				if( pt )
++				{
++					// portre 99x116; kutu 28x(rh-2) -> ayni oranla bas-omuz bolgesi (u 0.12-0.88, v 0.02-0.77)
++					float bw = 28 * k, bh = rh - 2 * k;
++					Box( cx + 10 * k, ry + 1 * k, bw, bh, 30, 31, 38, 255 );
++					float fw = 0.76f, fh = fw * 99.0f / 116.0f * ( bh / bw );
++					if( fh > 0.98f ) fh = 0.98f;
++					Quad( pt, cx + 10 * k, ry + 1 * k, bw, bh, 0.12f, 0.02f, 0.12f + fw, 0.02f + fh, 1, 1, 1, dead ? 0.35f : 1.0f, kRenderTransAlpha );
++				}
++			}
++			int nr = dead ? 120 : 240, ng = dead ? 120 : 240, nb = dead ? 125 : 240;
++			if( me_row && !dead ) { nr = 255; ng = 225; nb = 140; }
++			// rutbe rozeti (f1cs_rankbridge -> metaui_ptab, 1..18, OciXCrom Rank System)
++			float nameX = cx + 50 * k;
++			{
++				static const char *rkCode[18] = { "S1", "S2", "S3", "S4", "SE", "SEM", "GN1", "GN2", "GN3", "GNM",
++					"MG1", "MG2", "MGE", "DMG", "LE", "LEM", "SMFC", "GE" };
++				int lv = RankOf( i );
++				if( lv >= 1 && lv <= 18 )
++				{
++					int br, bg, bb;
++					if( lv <= 6 ) { br = 120; bg = 130; bb = 148; }		// Silver
++					else if( lv <= 10 ) { br = 190; bg = 145; bb = 40; }	// Gold Nova
++					else if( lv <= 13 ) { br = 45; bg = 105; bb = 185; }	// Master Guardian
++					else if( lv <= 14 ) { br = 30; bg = 140; bb = 150; }	// DMG
++					else if( lv <= 16 ) { br = 120; bg = 70; bb = 190; }	// Legendary Eagle
++					else if( lv == 17 ) { br = 200; bg = 95; bb = 35; }	// SMFC
++					else { br = 205; bg = 40; bb = 45; }			// Global Elite
++					float bw = 40 * k;
++					Box( nameX, ry + 7 * k, bw, 18 * k, br, bg, bb, dead ? 120 : 235 );
++					if( lv == 18 ) Box( nameX, ry + 7 * k, bw, 2 * k, 255, 210, 90, 255 );
++					Text( nameX + bw / 2, ry + 8 * k, rkCode[lv - 1], 250, 250, 250, 1, 13 * k );
++					nameX += bw + 8 * k;
++				}
++			}
++			Text( nameX, ry + 7 * k, g_PlayerInfoList[i].name, nr, ng, nb, 0, 17 * k );
++			// durum etiketi (isimden sonra)
++			const char *tag = NULL; int gr = 0, gg = 0, gb = 0;
++			if( dead ) { tag = "DEAD"; gr = 200; gg = 60; gb = 55; }
++			else if( g_PlayerExtraInfo[i].has_c4 && mine ) { tag = "BOMB"; gr = 240; gg = 160; gb = 40; }
++			else if( g_PlayerExtraInfo[i].vip ) { tag = "VIP"; gr = 240; gg = 210; gb = 60; }
++			else if( g_PlayerExtraInfo[i].has_defuse_kit && mine ) { tag = "KIT"; gr = 90; gg = 200; gb = 110; }
++			if( tag ) Text( colK - 46 * k, ry + 9 * k, tag, gr, gg, gb, 2, 13 * k );
++			char num[16];
++			snprintf( num, sizeof( num ), "%d", rows[c][r].frags );   Text( colK, ry + 7 * k, num, 240, 240, 240, 1, 17 * k );
++			snprintf( num, sizeof( num ), "%d", rows[c][r].deaths );  Text( colD, ry + 7 * k, num, 190, 190, 195, 1, 17 * k );
++			if( mine && g_PlayerExtraInfo[i].sb_account >= 0 )
++			{ snprintf( num, sizeof( num ), "%d", g_PlayerExtraInfo[i].sb_account ); Text( colM, ry + 8 * k, num, 120, 210, 120, 1, 15 * k ); }
++			if( IsBotPlayer( i ))
++			{	// bot: ping yerine BOT etiketi
++				Box( colP - 36 * k, ry + 7 * k, 36 * k, 18 * k, 60, 70, 90, 220 );
++				Text( colP - 18 * k, ry + 8 * k, "BOT", 190, 205, 230, 1, 14 * k );
++			}
++			else
++			{
++				int ping = g_PlayerInfoList[i].ping;
++				snprintf( num, sizeof( num ), "%d", ping );
++				Text( colP, ry + 8 * k, num, ping < 60 ? 120 : ping < 120 ? 230 : 240, ping < 60 ? 220 : ping < 120 ? 200 : 90, ping < 60 ? 120 : ping < 120 ? 80 : 80, 2, 15 * k );
++			}
++		}
++	}
++	float fy = ty + 30 * k + maxRows * ( rh + 2 * k ) + 6 * k;
++	if( specs[0] )
++	{
++		char line[300]; snprintf( line, sizeof( line ), "Spectators: %s", specs );
++		Box( x0, fy, pw, 26 * k, 10, 11, 15, 200 );
++		Text( x0 + 14 * k, fy + 5 * k, line, 170, 170, 180, 0, 15 * k );
++	}
++	gEngfuncs.pTriAPI->RenderMode( kRenderNormal );
++	return 1;
++}
+diff --git a/game/cs16-client/cl_dll/hud/money.cpp b/game/cs16-client/cl_dll/hud/money.cpp
+index d02ee2d..6c9170e 100644
+--- a/game/cs16-client/cl_dll/hud/money.cpp
++++ b/game/cs16-client/cl_dll/hud/money.cpp
+@@ -77,6 +77,8 @@ int CHudMoney::Draw(float flTime)
+ 		m_fFade = 0.0f;
+ 		m_iDelta = 0;
+ 	}
++	if( gHUD.m_MetaUI.IsActive() )
++		return 1;	// MetaUI cizer (sayac/fade yukarida islendi)
+ 	float interpolate = ( 5 - m_fFade ) / 5;
+ 
+ 	int iDollarWidth = m_hDollar.rect.Width();
+diff --git a/game/cs16-client/cl_dll/hud/radar.cpp b/game/cs16-client/cl_dll/hud/radar.cpp
+index cb15a19..08fcce8 100644
+--- a/game/cs16-client/cl_dll/hud/radar.cpp
++++ b/game/cs16-client/cl_dll/hud/radar.cpp
+@@ -280,6 +280,8 @@ void CHudRadar::DrawZAxis( Vector pos, int r, int g, int b, int a )
+ 
+ int CHudRadar::Draw(float flTime)
+ {
++	if( gHUD.m_MetaUI.IsActive() )
++		return 1;	// F1CS: MetaUI kendi radarini ciziyor
+ 	if ( (gHUD.m_iHideHUDDisplay & HIDEHUD_HEALTH) ||
+ 		 gEngfuncs.IsSpectateOnly() ||
+ 		 !(gHUD.m_iWeaponBits & (1<<(WEAPON_SUIT))) ||
+diff --git a/game/cs16-client/cl_dll/hud/scoreboard.cpp b/game/cs16-client/cl_dll/hud/scoreboard.cpp
+index 81dfb42..07e1b6e 100644
+--- a/game/cs16-client/cl_dll/hud/scoreboard.cpp
++++ b/game/cs16-client/cl_dll/hud/scoreboard.cpp
+@@ -265,6 +265,14 @@ int CHudScoreboard :: Draw( float flTime )
+ 	if( !ShouldDrawScoreboard( ))
+ 		return 1;
+ 
++	// F1CS: MetaUI acikken CSO tarzi tablo
++	if( !m_bForceDraw && gHUD.m_MetaUI.IsActive() )
++	{
++		GetAllPlayersInfo();
++		if( gHUD.m_MetaUI.DrawScoreboard() )
++			return 1;
++	}
++
+ 	if( !m_bForceDraw )
+ 	{
+ 		xstart     = 0.125f * ScreenWidth;
+diff --git a/game/cs16-client/cl_dll/hud/timer.cpp b/game/cs16-client/cl_dll/hud/timer.cpp
+index 31cdc06..2563358 100644
+--- a/game/cs16-client/cl_dll/hud/timer.cpp
++++ b/game/cs16-client/cl_dll/hud/timer.cpp
+@@ -124,6 +124,7 @@ int CHudTimer::MsgFunc_RoundTime(const char *pszName, int iSize, void *pbuf)
+ 	BufferReader reader( pszName, pbuf, iSize );
+ 	m_iTime = reader.ReadShort();
+ 	m_fStartTime = gHUD.m_flTime;
++	gHUD.m_MetaUI.OnRoundStart();	// F1CS: yeni tur
+ 	m_iFlags = HUD_DRAW;
+ 	return 1;
+ }
+diff --git a/game/cs16-client/cl_dll/hud_update.cpp b/game/cs16-client/cl_dll/hud_update.cpp
+index c2101a5..15d2266 100644
+--- a/game/cs16-client/cl_dll/hud_update.cpp
++++ b/game/cs16-client/cl_dll/hud_update.cpp
+@@ -38,7 +38,7 @@ int CHud::UpdateClientData(client_data_t *cdata, float time)
+ 
+ 	Think();
+ 
+-	cdata->fov = m_iFOV;
++	cdata->fov = m_MetaUI.KillcamFov( m_iFOV );	// F1CS: killcam yakinlastirma
+ 	
+ 	v_idlescale = m_iConcussionEffect;
+ 
+diff --git a/game/cs16-client/cl_dll/view.cpp b/game/cs16-client/cl_dll/view.cpp
+index 403d65c..238ba09 100644
+--- a/game/cs16-client/cl_dll/view.cpp
++++ b/game/cs16-client/cl_dll/view.cpp
+@@ -1866,6 +1866,12 @@ void DLLEXPORT V_CalcRefdef( struct ref_params_s *pparams )
+ 		V_CalcNormalRefdef ( pparams );
+ 	}
+ 
++	// F1CS MetaUI killcam: olunce kamera oldurene doner
++	if( !pparams->intermission && ( pparams->health <= 0 || gHUD.m_Health.m_iHealth <= 0 ))
++		gHUD.m_MetaUI.KillcamView( pparams->vieworg, pparams->viewangles, g_iUser1 != 0 );
++	// F1CS MetaUI: CSO kadin kollarinda kodla silah inceleme
++	if( !pparams->intermission && !g_iUser1 && pparams->health > 0 )
++		gHUD.m_MetaUI.InspectView( pparams->forward, pparams->right, pparams->up );
+ }
+ 
+ /*
+diff --git a/game/engine/engine/client/gamma.c b/game/engine/engine/client/gamma.c
+index e6ea55e..9c73c73 100644
+--- a/game/engine/engine/client/gamma.c
++++ b/game/engine/engine/client/gamma.c
+@@ -27,8 +27,8 @@ static uint	lightgammatable[1024];
+ static uint	lineargammatable[1024];
+ static uint	screengammatable[1024];
+ static CVAR_DEFINE( v_direct, "direct", "0.9", 0, "direct studio lighting" );
+-static CVAR_DEFINE( v_texgamma, "texgamma", "2.0", 0, "texgamma amount" );
+-static CVAR_DEFINE( v_lightgamma, "lightgamma", "2.5", 0, "lightgamma amount" );
++static CVAR_DEFINE( v_texgamma, "texgamma", "2.0", FCVAR_CHEAT, "texgamma amount" );	// F1CS: harita aydinlatma hilesine karsi
++static CVAR_DEFINE( v_lightgamma, "lightgamma", "2.5", FCVAR_CHEAT, "lightgamma amount" );
+ static CVAR_DEFINE( v_brightness, "brightness", "0.0", FCVAR_ARCHIVE, "brightness factor" );
+ static CVAR_DEFINE( v_gamma, "gamma", "2.5", FCVAR_ARCHIVE, "gamma amount" );
+ 
+diff --git a/game/engine/ref/gl/gl_opengl.c b/game/engine/ref/gl/gl_opengl.c
+index 335cbc9..2f49682 100644
+--- a/game/engine/ref/gl/gl_opengl.c
++++ b/game/engine/ref/gl/gl_opengl.c
+@@ -23,7 +23,7 @@ CVAR_DEFINE_AUTO( gl_stencilbits, "8", FCVAR_GLCONFIG|FCVAR_READ_ONLY, "pixelfor
+ CVAR_DEFINE_AUTO( gl_overbright, "1", FCVAR_GLCONFIG, "overbrights" );
+ CVAR_DEFINE_AUTO( gl_fog, "1", FCVAR_GLCONFIG, "allow for rendering fog using built-in OpenGL fog implementation" );
+ CVAR_DEFINE_AUTO( gl_litwater_force, "0", FCVAR_GLCONFIG, "force enable lightmapped water, even if support not declared in the map" );
+-CVAR_DEFINE_AUTO( r_lighting_ambient, "0.3", FCVAR_GLCONFIG, "map ambient lighting scale" );
++CVAR_DEFINE_AUTO( r_lighting_ambient, "0.3", FCVAR_GLCONFIG|FCVAR_CHEAT, "map ambient lighting scale" );	// F1CS: hile korumali
+ CVAR_DEFINE_AUTO( r_detailtextures, "1", FCVAR_GLCONFIG, "enable detail textures support" );
+ CVAR_DEFINE_AUTO( r_novis, "0", 0, "ignore vis information (perfomance test)" );
+ CVAR_DEFINE_AUTO( r_nocull, "0", 0, "ignore frustrum culling (perfomance test)" );

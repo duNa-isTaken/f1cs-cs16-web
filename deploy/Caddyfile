@@ -1,0 +1,27 @@
+{
+	auto_https off
+}
+
+:8080 {
+	header Cache-Control "no-cache"
+
+	# game connection (CSJS native WebSocket on the dedicated server)
+	handle /ws {
+		reverse_proxy server:27016
+	}
+	# accounts / settings / game state API
+	handle /api/* {
+		reverse_proxy auth:27017
+	}
+	# CSJS bundle, game files, mod pack content (separate mounts under /srv)
+	@static path /f1cs/* /gamefiles.zip /extra/* /lazy/*
+	handle @static {
+		root * /srv
+		file_server
+	}
+	# XP shell (web/)
+	handle {
+		root * /srv/web
+		file_server
+	}
+}

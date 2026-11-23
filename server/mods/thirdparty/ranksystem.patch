@@ -1,0 +1,15 @@
+--- a/addons/amxmodx/scripting/crx_ranksystem.sma
++++ b/addons/amxmodx/scripting/crx_ranksystem.sma
+@@ -1079,6 +1079,12 @@
+ 	read_data(4, szWeapon, charsmax(szWeapon))
+ 
+ 	if(!is_user_connected(iVictim))
++	{
++		return
++	}
++
++	// F1CS: kills of / by bots do not change XP
++	if(g_ePlayerData[iVictim][IsBot] || is_user_bot(iVictim))
+ 	{
+ 		return
+ 	}

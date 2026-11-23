@@ -1,0 +1,38 @@
+# F1CS mod pack (MetaUI HUD, CSO characters/arms, knives, bots, ranks, GunGame/CSDM/Deathrun/Surf, map vote).
+# Prepare first: server/mods/fetch-thirdparty.sh, server/build-plugins.sh mods, mod assets (docs/mods.md).
+# Start: docker compose -f docker-compose.yml -f docker-compose.mods.yml up -d
+services:
+  server:
+    volumes:
+      - ./server/plugins-mods.ini:/csjs/cstrike/addons/amxmodx/configs/plugins.ini:ro
+      - ./server/metamod-plugins-mods.ini:/csjs/cstrike/addons/metamod/plugins.ini:ro
+      - ../build/plugins/f1cs_hitsound.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_hitsound.amxx:ro
+      - ../build/plugins/f1cs_rank.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_rank.amxx:ro
+      - ../build/plugins/f1cs_skin.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_skin.amxx:ro
+      - ../build/plugins/f1cs_viewmodel.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_viewmodel.amxx:ro
+      - ../build/plugins/f1cs_mapvote.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_mapvote.amxx:ro
+      - ../build/plugins/f1cs_modes.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_modes.amxx:ro
+      - ../build/plugins/f1cs_dmg.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_dmg.amxx:ro
+      - ../build/plugins/f1cs_deathrun.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_deathrun.amxx:ro
+      - ../build/plugins/f1cs_parachute.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_parachute.amxx:ro
+      - ../build/plugins/f1cs_skinsound.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_skinsound.amxx:ro
+      - ../build/plugins/f1cs_netmon.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_netmon.amxx:ro
+      - ../build/plugins/f1cs_assist.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_assist.amxx:ro
+      - ../build/plugins/f1cs_inspect.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_inspect.amxx:ro
+      - ../build/plugins/f1cs_bots.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_bots.amxx:ro
+      - ../build/plugins/crx_ranksystem.amxx:/csjs/cstrike/addons/amxmodx/plugins/crx_ranksystem.amxx:ro
+      - ../build/plugins/f1cs_rankbridge.amxx:/csjs/cstrike/addons/amxmodx/plugins/f1cs_rankbridge.amxx:ro
+      - ../build/plugins/gungame.amxx:/csjs/cstrike/addons/amxmodx/plugins/gungame.amxx:ro
+      - ../build/thirdparty/RankSystem/addons/amxmodx/configs/RankSystem.ini:/csjs/cstrike/addons/amxmodx/configs/RankSystem.ini:ro
+      - ../build/thirdparty/RankSystem/addons/amxmodx/data/lang/RankSystem.txt:/csjs/cstrike/addons/amxmodx/data/lang/RankSystem.txt:ro
+      - ../build/thirdparty/gungame/configs/gungame.cfg:/csjs/cstrike/addons/amxmodx/configs/gungame.cfg:ro
+      - ../build/thirdparty/gungame/data/lang/gungame.txt:/csjs/cstrike/addons/amxmodx/data/lang/gungame.txt:ro
+      - ../build/thirdparty/gungame/resources/sound/gungame:/csjs/cstrike/sound/gungame:ro
+      - ../build/thirdparty/CSDM/amxmodx/configs/csdm:/csjs/cstrike/addons/amxmodx/configs/csdm:ro
+      - ../build/thirdparty/yapb:/csjs/cstrike/addons/yapb
+
+  caddy:
+    volumes:
+      - ../web/config.mods.js:/srv/web/config.js:ro
+      - ../dist/extra:/srv/extra:ro                    # tools/build_content.py output (content.zip, lazy.json)
+      - ../mods-assets/cstrike:/srv/lazy/cstrike:ro    # per-map files downloaded on demand
