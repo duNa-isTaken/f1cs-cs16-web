@@ -2126,7 +2126,7 @@ async function loadSys(){
   let quota=""; try{ const est=await navigator.storage.estimate(); quota=`${fmtMB(est.usage||0)} used / ${fmtMB(est.quota||0)}`; }catch(_){ quota="bilinmiyor"; }
   tb.innerHTML=
     row("User", (STATE.username||"?").replace(/</g,"&lt;")+(STATE.is_admin?" 🛡":"")) +
-    row("Sunucu", `${location.hostname} · ${authOk?'<span class="sys-ok">account server online</span>':'<span class="sys-bad">account server unreachable</span>'}`) +
+    row("Server", `${location.hostname} · ${authOk?'<span class="sys-ok">account server online</span>':'<span class="sys-bad">account server unreachable</span>'}`) +
     row("Latency (web)", pingTxt) +
     row("Game files", cache) +
     row("Browser storage", quota) +

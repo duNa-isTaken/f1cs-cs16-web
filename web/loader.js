@@ -281,7 +281,7 @@ async function onMapResources(map, resources) {
   };
   const queue = todo.slice();
   await Promise.all([0, 1, 2, 3].map(async () => { while (queue.length) await one(queue.shift()); }));
-  console.log(`[f1cs] harita icerigi: ${map} ${todo.length - failed}/${todo.length} dosya`);
+  console.log(`[f1cs] map content: ${map} ${todo.length - failed}/${todo.length} files`);
   lazyBadge(null);
 }
 

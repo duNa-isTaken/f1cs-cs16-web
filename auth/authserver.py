@@ -206,8 +206,8 @@ class H(BaseHTTPRequestHandler):
             return {}
 
     def client_ip(self):
-        """Istek CADDY konteynerinden geldiyse gercek istemci = X-Forwarded-For'daki ilk adres.
-        (Sadece Caddy'ye guvenilir: 27017'ye dogrudan baglanan LAN istemcisi sahte baslik yollayamasin.)"""
+        """If the request came from the Caddy container, the real client is the first address in X-Forwarded-For.
+        (Only Caddy is trusted: a LAN client connecting to 27017 directly must not be able to send a fake header.)"""
         ip = self.client_address[0]
         if ip in caddy_ips():
             xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
