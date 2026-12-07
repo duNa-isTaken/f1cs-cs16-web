@@ -1,0 +1,119 @@
+diff --git a/game/engine/engine/client/cl_main.c b/game/engine/engine/client/cl_main.c
+index 78fb113..697fde8 100644
+--- a/game/engine/engine/client/cl_main.c
++++ b/game/engine/engine/client/cl_main.c
+@@ -523,7 +523,10 @@ static void CL_ComputeClientInterpolationAmount( usercmd_t *cmd )
+ 		max_interp = 0.2f;
+ 
+ 	min_interp = 1.0f / cl_updaterate.value;
+-	interpolation_time = cl_interp.value * 1000.0;
++	// F1CS 2026-12-02: keep seconds like min_interp/max_interp. It used to be *1000 (msec), so
++	// bound() below always returned max_interp and every client reported lerp_msec 100 to the
++	// server's lag compensation no matter what ex_interp it actually rendered with.
++	interpolation_time = cl_interp.value;
+ 
+ 	if( (cl_interp.value + epsilon) < min_interp )
+ 	{
+@@ -3949,18 +3952,21 @@ void Host_ClientFrame( void )
+ 	if( cls.key_dest == key_game && cls.state == ca_active && !Con_Visible() )
+ 		Platform_SetTimer( cl_maxframetime.value );
+ 
+-	// if running the server remotely, send intentions now after
+-	// the incoming messages have been read
+-	if( !SV_Active( )) CL_SendCommand ();
+-
+-	clgame.dllFuncs.pfnFrame( host.frametime );
+-
+ 	// remember last received framenum
+ 	CL_SetLastUpdate ();
+ 
+ 	// read updates from server
+ 	CL_ReadPackets ();
+ 
++	// if running the server remotely, send intentions now after
++	// the incoming messages have been read
++	// F1CS 2026-12-02: this used to run before CL_ReadPackets, so every command
++	// acknowledged the previous frame's packets: +1 client frame (~17 ms at 60 fps)
++	// in the ping the server measures and uses for lag compensation.
++	if( !SV_Active( )) CL_SendCommand ();
++
++	clgame.dllFuncs.pfnFrame( host.frametime );
++
+ 	// do prediction again in case we got
+ 	// a new portion updates from server
+ 	CL_RedoPrediction ();
+diff --git a/game/engine/engine/common/net_websocket.c b/game/engine/engine/common/net_websocket.c
+index 3b1d5fc..0770ce3 100644
+--- a/game/engine/engine/common/net_websocket.c
++++ b/game/engine/engine/common/net_websocket.c
+@@ -32,6 +32,8 @@ typedef struct ws_peer_s
+ 	int out_count;
+ 	qboolean closing;
+ 	qboolean local_query;
++	unsigned int dropped;      // F1CS: stale packets dropped since the last report
++	double drop_report_time;
+ } ws_peer_t;
+ 
+ static struct lws_context *ws_context;
+@@ -288,10 +290,32 @@ void NET_WebSocketSend( netadr_t to, const void *data, size_t length )
+ 	for( ws_peer_t *peer = ws_peers; peer; peer = peer->next )
+ 	{
+ 		if( !NET_CompareAdr( peer->address, to ) || peer->closing ) continue;
+-		ws_packet_t *packet = NULL;
+-		if( peer->out_count < WS_MAX_PACKETS && length <= WS_MAX_QUEUED_BYTES - peer->out_bytes )
+-			packet = WS_Packet( data, length );
+-		if( !packet ) peer->closing = true;
++		// F1CS 2026-12-02: a stalled TCP stream used to disconnect the player once the
++		// queue was full. Drop the oldest queued packets instead, exactly like UDP loss:
++		// netchan resends reliable data and snapshots are deltas from acknowledged frames.
++		unsigned int dropped = 0;
++		while( peer->out_head && ( peer->out_count >= WS_MAX_PACKETS || length > WS_MAX_QUEUED_BYTES - peer->out_bytes ))
++		{
++			ws_packet_t *old = peer->out_head;
++			peer->out_head = old->next;
++			if( !peer->out_head ) peer->out_tail = NULL;
++			peer->out_count--;
++			peer->out_bytes -= old->length;
++			free( old );
++			dropped++;
++		}
++		if( dropped )
++		{
++			peer->dropped += dropped;
++			if( host.realtime >= peer->drop_report_time )
++			{
++				Con_Printf( "WebSocket %s: send queue full, dropped %u stale packets\n", NET_AdrToString( peer->address ), peer->dropped );
++				peer->dropped = 0;
++				peer->drop_report_time = host.realtime + 5.0;
++			}
++		}
++		ws_packet_t *packet = WS_Packet( data, length );
++		if( !packet ) peer->closing = true; // out of memory only
+ 		else
+ 		{
+ 			if( peer->out_tail ) peer->out_tail->next = packet;
+diff --git a/game/engine/engine/server/sv_main.c b/game/engine/engine/server/sv_main.c
+index 25f00ee..9019c52 100644
+--- a/game/engine/engine/server/sv_main.c
++++ b/game/engine/engine/server/sv_main.c
+@@ -17,6 +17,7 @@ GNU General Public License for more details.
+ #include "server.h"
+ #include "net_encode.h"
+ #include "platform/platform.h"
++#include "net_websocket.h"
+ 
+ // server cvars
+ CVAR_DEFINE_AUTO( sv_lan, "0", 0, "server is a lan server ( no heartbeat, no authentication, no non-class C addresses, 9999.0 rate, etc." );
+@@ -787,6 +788,12 @@ void Host_ServerFrame( void )
+ 	// send messages back to the clients that had packets read this frame
+ 	SV_SendClientMessages ();
+ 
++#if XASH_WEBSOCKET
++	// F1CS 2026-12-02: write the snapshots queued above now; otherwise they wait in the
++	// WebSocket queue for the next frame's SV_ReadPackets -> lws_service (a whole tick).
++	NET_WebSocketPoll();
++#endif
++
+ 	// clear edict flags for next frame
+ 	SV_PrepWorldFrame ();
+ 

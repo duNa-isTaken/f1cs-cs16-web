@@ -19,7 +19,7 @@ engine/build.sh
 ```
 
 This clones [CSJS](https://github.com/lklacar/csjs-core) at the pinned commit into `engine/csjs-core`, applies
-`engine/patches/0001-f1cs-client-engine.patch` and builds:
+`engine/patches/*.patch` in order (0001 = MetaUI HUD and client hooks, 0002 = netcode/latency fixes) and builds:
 
 * `dist/web/f1cs/` – `csjs-f1cs.js` (CSJS client + `web/loader.js`) and `runtime/` (WebAssembly engine + client)
 * Docker image `csjs-public-server` – Xash3D dedicated server with the native WebSocket listener, Metamod-P and

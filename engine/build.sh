@@ -27,6 +27,7 @@ fi
 mkdir -p "$SRC/f1cs"
 cp "$ROOT/web/loader.js" "$SRC/f1cs/loader.js"
 cp build.mjs "$SRC/f1cs/build.mjs"
+cp patch_bgloop.mjs "$SRC/f1cs/patch_bgloop.mjs"
 
 echo "== browser runtime (wasm)"
 docker build --file "$SRC/game/client/Dockerfile" --target runtime-export \

@@ -328,7 +328,7 @@ async function start() {
         "+rate", "100000",
         "+cl_updaterate", "100",
         "+cl_cmdrate", "100",
-        "+ex_interp", "0.03",
+        "+ex_interp", "0.05",
         "+voice_enable", "0",
       ],
       prepareFiles: async (fs) => {
