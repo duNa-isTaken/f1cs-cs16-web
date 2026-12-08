@@ -68,7 +68,7 @@ open(p, "w").write(s)
 PY
 
 echo "== CSDM spawn files"
-clone https://github.com/Arkshine/CSDM.git CSDM HEAD
+clone https://github.com/Arkshine/CSDM.git CSDM 3df2741b09c0e039ebd6cf96d66a5f2acd58b70f
 
 echo "== YaPB"
 if [ ! -f "$OUT/yapb/bin/yapb.so" ]; then

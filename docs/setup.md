@@ -6,7 +6,7 @@ pack ([mods.md](mods.md)) is added on top of this setup.
 
 ## Requirements
 
-* Linux host (x86-64) with Docker (Compose v2) and git. The build uses Docker for everything else.
+* Linux host (x86-64) with Docker (Compose v2), git, and Python 3 (used by `engine/prepare-game.sh`). The build uses Docker for everything else.
 * About 6 GB of free disk space for the build; ~1 GB for game data.
 * Your own Half-Life installation from Steam with `valve/` and `cstrike/`
   (Windows: `C:\Program Files (x86)\Steam\steamapps\common\Half-Life`; copy that folder to the server).
@@ -77,18 +77,27 @@ the game zip (a few hundred MB) once; later starts use the browser cache (*My Co
 
 * Anyone can register (max 5 accounts per IP per hour). Usernames: 2-24 characters `A-Z a-z 0-9 _ . -`.
 * *Admin Panel* (start menu, admins only): reset a password (one-time password), delete accounts, make or remove
-  admins. Only the main admin can change the main admin account.
+  admins. Only the main admin can modify other admin accounts; demoting an admin revokes their web sessions
+  immediately, while in-game AMX Mod X flags remain cached until they disconnect (the main admin can kick them in
+  game).
 * In game, admin accounts get AMX Mod X flags: the main admin all flags, other admins `cdefjmu`
   (kick, ban, slay, map, vote, level A, menu). `rcon` is disabled (`server.cfg` has no `rcon_password`).
-* Account data is in the Docker volume `authdb` (`auth.db`, SQLite). Plugin state (players, bans, stats) is in
-  the volume `amxdata`.
+* Account data is in the Docker volume `authdb` (`auth.db`, SQLite, alongside `admin_actions.log`). Plugin state
+  (players, bans, stats) is in the volume `amxdata`.
+* Auth service unit tests (Python stdlib only): `python3 -m unittest auth/test_authserver.py -v`.
 
 ## HTTPS (optional)
 
-Browsers only keep the ESC key inside the game in fullscreen on HTTPS pages. Put any TLS reverse proxy in front of
-Caddy, or edit `deploy/Caddyfile`: replace `:8080` with your domain (Caddy then gets a certificate
-automatically) or add a second site block with `tls internal` for a LAN address. The WebSocket uses the page's
-scheme (`wss://` on HTTPS) automatically.
+Browsers only keep the ESC key inside the game in fullscreen on HTTPS pages. You have two options:
+
+* **Put a TLS reverse proxy in front of Caddy**: add `servers { trusted_proxies static <proxy-ip> }` in
+  `deploy/Caddyfile` (and optionally set `TRUSTED_PROXY_IPS` on `auth`) so per-IP rate limits see real client IPs
+  instead of the outer proxy's address.
+* **Terminate TLS in Caddy directly**: remove the `auto_https off` block at the top of `deploy/Caddyfile`, replace
+  `:8080` with your domain (or add a site block with `tls internal` for a LAN address), and publish ports `80:80`
+  and `443:443` in `deploy/docker-compose.yml` instead of only `${HTTP_PORT:-8080}:8080`.
+
+The WebSocket uses the page's scheme (`wss://` on HTTPS) automatically.
 
 ## Troubleshooting
 

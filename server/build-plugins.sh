@@ -19,6 +19,7 @@ if [ "${1:-}" = "mods" ]; then
 fi
 docker run --rm --platform linux/amd64 --entrypoint sh -u 0 -e HOSTUID="$(id -u):$(id -g)" \
   -v "$WORK":/src -v "$OUT":/out "$IMAGE" -c '
+  set -e
   # the packaged compiler has no exec bit: copy it with its library and the includes
   cp -r /csjs/cstrike/addons/amxmodx/scripting /tmp/sc && chmod +x /tmp/sc/amxxpc
   S=/tmp/sc
@@ -26,7 +27,7 @@ docker run --rm --platform linux/amd64 --entrypoint sh -u 0 -e HOSTUID="$(id -u)
   for p in /src/*.sma; do
     f=$(basename "$p")
     ./amxxpc "$p" -i"$S/include" -i/src/include -o"/out/${f%.sma}.amxx" > /tmp/log 2>&1 || fail=1
-    grep -E "error|warning" /tmp/log | sed "s/^/  /"
+    grep -E "error|warning" /tmp/log | sed "s/^/  /" || true
     echo "$f: $(tail -1 /tmp/log)"
   done
   chown -R "$HOSTUID" /out

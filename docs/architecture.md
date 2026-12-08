@@ -14,15 +14,18 @@
 
 ## Start of a game
 
-1. The XP desktop logs in (`POST /api/login`) and keeps the session token in `localStorage`.
+1. The XP desktop logs in (`POST /api/login`) and keeps the session token in `localStorage`, sending it in
+   `Authorization: Bearer <token>` on authenticated `GET` requests (`?token=` is still accepted as a fallback).
 2. *Play* loads `/f1cs/csjs-f1cs.js?v=1`. The loader downloads `/gamefiles.zip` once in 64 MB pieces, stores it
    in IndexedDB (`cs16cache`) and mounts it in the engine's memory file system as a pk3 (no extraction; the zip's
    central directory is rewritten so `valve/x` and `cstrike/x` become `x`). With the mod pack it also downloads
    `/extra/content.zip` and extracts it on top.
 3. The engine connects to `ws(s)://<host>/ws`; Caddy forwards it to the dedicated server's WebSocket listener.
-4. On connect, `f1cs_webmenu` puts the player into a team and `f1cs_auth` echoes `F1CS_RESYNC`; the page answers
-   with `web_auth <token>` (plus knife / character / deathmatch choices with the mod pack). `f1cs_auth` asks
-   `http://auth:27017/api/gameauth`, locks the name, applies admin flags.
+4. On connect, `f1cs_webmenu` puts the player into a team and `f1cs_auth` echoes `F1CS_RESYNC`; the page requests a
+   short-lived (120 s), single-use ticket from `POST /api/gameticket` and answers with `web_auth <ticket>` (plus
+   knife / character / deathmatch choices with the mod pack). `f1cs_auth` asks `http://auth:27017/api/gameauth`
+   (which consumes the ticket, with legacy session-token fallback during rolling deploys), locks the name, and
+   applies admin flags.
 5. When the engine asks for a map's resources the loader downloads files listed in `/extra/lazy.json` for that
    map from `/lazy/cstrike/...` (mod pack) and caches them.
 
@@ -41,8 +44,9 @@
 
 * Only Caddy's port is published; the game server and the auth service are reachable inside the compose
   network only. rcon is disabled.
-* Accounts: PBKDF2 hashes, one-time passwords after an admin reset, login limit per client IP + user
-  (X-Forwarded-For trusted only from the Caddy container), registration limit per IP, 30-day sessions.
+* Accounts: PBKDF2 hashes, one-time passwords after an admin reset, per-(IP, user) and per-IP login rate limits
+  (taking the rightmost non-proxy IP in `X-Forwarded-For` from Caddy or `TRUSTED_PROXY_IPS`), registration probe
+  and account limits per IP, 30-day sessions, and short-lived single-use game tickets for `web_auth`.
 * In game: names are locked to verified accounts (`[?]` prefix until verified, kick on repeated name changes);
   bans are per account; IP/SteamID bans are blocked (all web players share the proxy address); the main admin
   (cvar `f1cs_main_admin`) cannot be targeted by other admins, admins cannot kick/ban/slay each other; custom

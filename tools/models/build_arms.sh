@@ -8,6 +8,7 @@
 # Usage: tools/models/build_arms.sh <CCX models/ccx dir> <weapon pack models dir with v_*.mdl> <out cstrike dir> [knives dir]
 # Env FEMALE_HANDS / MALE_HANDS override the kept hands (CCX submodel name prefixes, "default" or "#<index>").
 set -euo pipefail
+shopt -s nullglob
 CCX="$1"; PACK="$2"; OUT="$3"; KNIVES="${4:-}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # defaults = the characters used on F1CS (see docs/mods.md)
@@ -20,8 +21,8 @@ for f in "$CCX"/v_*_female.mdl; do
   w=$(basename "$f" _female.mdl); w=${w#v_}
   for sex in female male; do
     [ -f "$CCX/v_${w}_$sex.mdl" ] || continue
-    if [ $sex = female ]; then H=$FEMALE_HANDS; else H=$MALE_HANDS; fi
-    python3 "$HERE/ccx_reduce.py" "$CCX/v_${w}_$sex.mdl" "$T/v_${w}_$sex.mdl" $H > /dev/null
+    if [ "$sex" = female ]; then read -ra H <<< "$FEMALE_HANDS"; else read -ra H <<< "$MALE_HANDS"; fi
+    python3 "$HERE/ccx_reduce.py" "$CCX/v_${w}_$sex.mdl" "$T/v_${w}_$sex.mdl" "${H[@]}" > /dev/null
     if [ -f "$PACK/v_$w.mdl" ] && python3 "$HERE/retarget.py" "$T/v_${w}_$sex.mdl" "$PACK/v_$w.mdl" "$OUT/models/ccx/v_${w}_$sex.mdl" auto > "$T/log" 2>&1; then
       echo "$w $sex: $(grep -c retargeted "$T/log") inspect sequence(s)"
     else
