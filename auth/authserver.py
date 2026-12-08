@@ -223,7 +223,7 @@ def fail_clear(ip, un):
 
 _caddy = {"ips": set(), "at": 0.0}
 def caddy_ips():
-    """docker DNS: 'caddy' servisinin adres(ler)i, 60 sn onbellek"""
+    """Docker DNS: 'caddy' service address(es), cached for 60 s."""
     import socket
     now = time.time()
     with _caddy_lock:

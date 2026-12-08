@@ -25,7 +25,7 @@ const pendingCommands = [];
 let client = null;
 const engine = {
   Cmd_ExecuteString(cmd) {
-    if (client) { try { client.command(String(cmd)); } catch (e) { console.warn("[f1cs] komut:", e); } }
+    if (client) { try { client.command(String(cmd)); } catch (e) { console.warn("[f1cs] command:", e); } }
     else pendingCommands.push(String(cmd));
   },
   em: { FS: null },
@@ -84,7 +84,7 @@ async function pacedFetch(url, label, slack = 0) {
         const r = await fetch(url, { headers: { Range: `bytes=${off}-${end}` }, cache: "no-store" });
         if (r.status !== 206) throw new Error("status " + r.status);
         const ab = new Uint8Array(await r.arrayBuffer());
-        if (!ab.length) throw new Error("bos parca");
+        if (!ab.length) throw new Error("empty chunk");
         out.set(ab.subarray(0, total - off), off);
         off += ab.length; ok = true;
       } catch (x) { err = x; await new Promise((z) => setTimeout(z, 500 * (k + 1))); }
@@ -209,7 +209,7 @@ async function mountGamePk3(fs, zip) {
   for (const [game, end, n] of ends) {
     fs.mkdirTree("/rodir/" + game);
     fs.writeFile("/rodir/" + game + "/f1cs_base.pk3", big.subarray(0, end), { canOwn: true });
-    console.log(`[f1cs] pk3 mounted: ${game} (${n} dosya)`);
+    console.log(`[f1cs] pk3 mounted: ${game} (${n} files)`);
   }
   const reader = new ZipReader(new Uint8ArrayReader(zip), { useWebWorkers: false });
   try {
@@ -267,7 +267,7 @@ async function onMapResources(map, resources) {
           const r = await fetch("lazy/cstrike/" + p.split("/").map(encodeURIComponent).join("/"), { cache: "no-store" });
           if (!r.ok) throw new Error("status " + r.status);
           data = await r.arrayBuffer();
-        } catch (x) { if (k === 2) { console.warn("[f1cs] indirilemedi:", p, x); failed++; } else await new Promise((z) => setTimeout(z, 400 * (k + 1))); }
+        } catch (x) { if (k === 2) { console.warn("[f1cs] download failed:", p, x); failed++; } else await new Promise((z) => setTimeout(z, 400 * (k + 1))); }
       }
       if (data && cacheDb) { try { await iPut(cacheDb, key, { v: ver, d: data }); } catch {} }
     }
@@ -336,7 +336,7 @@ async function start() {
         updateStatus("Preparing game files...");
         let pk3ok = false;
         try { await mountGamePk3(fs, gameZip); pk3ok = true; }
-        catch (x) { console.warn("[f1cs] pk3 takilamadi, eski yol (zip acma):", x); }
+        catch (x) { console.warn("[f1cs] pk3 mount failed, falling back to zip extraction:", x); }
         if (!pk3ok) await extractZip(fs, gameZip, "Loading game files");
         if (extraZip) {
           try { await extractZip(fs, extraZip, "Loading extra content"); } catch (x) { console.warn("extra content:", x); }

@@ -1026,7 +1026,7 @@ $("sm-logout").onclick=logout;
 $("tb-admin").onclick=openAdmin; $("sm-admin").onclick=()=>{show($("startmenu"),false);openAdmin();};
 $("admin-close").onclick=()=>show($("adminwin"),false);
 
-function clock(){ const d=new Date(); $("clock").textContent=d.toLocaleTimeString("tr-TR",{hour:"2-digit",minute:"2-digit"}); }
+function clock(){ const d=new Date(); $("clock").textContent=d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}); }
 clock(); setInterval(clock,10000);
 
 function launchGame(){
@@ -1171,7 +1171,7 @@ $("mc-prev").onclick=()=>{ mcPage--; mcHl=-1; renderMC(); };
 $("mc-next").onclick=()=>{ mcPage++; mcHl=-1; renderMC(); };
 
 const CATS=[
- ["1","Tabancalar","pistols"],
+ ["1","Pistols","pistols"],
  ["2","Shotguns","shotguns"],
  ["3","SMGs","smg"],
  ["4","Rifles","rifles"],
@@ -1196,7 +1196,7 @@ const SUB={
          ct:[["6","Defuse Kit","defuser",200]] },
 };
 const BUY_IMG={flash:"flashbang"};
-const CATNAME={pistols:"TABANCALAR",shotguns:"SHOTGUNS",smg:"SMGS",rifles:"RIFLES",mg:"MACHINE GUNS",equip:"EQUIPMENT"};
+const CATNAME={pistols:"PISTOLS",shotguns:"SHOTGUNS",smg:"SMGS",rifles:"RIFLES",mg:"MACHINE GUNS",equip:"EQUIPMENT"};
 let buyLevel="main";
 function subList(catKey){
   const s=SUB[catKey]; if(!s) return [];
@@ -1454,7 +1454,7 @@ function renderVote(v){
     const d=document.createElement("div"); d.className="vo"+(i===myVote?" mine":"");
     const MI={classic:"🎯 Classic",surf:"🏄 Surf GunGame",gg:"🔫 GunGame",dr:"💀 Deathrun",tdm:"⚔️ Team Deathmatch",csdm:"🎲 CSDM (Random)"};
     const a=document.createElement("span"); a.textContent=(o.map==="extend"?"⏩ Stay on this map":(st===1?(MI[o.map]||o.label||o.map):((o.map.indexOf("surf_")===0?"🏄 ":(o.map.indexOf("deathrun_")===0?"💀 ":(o.map.indexOf("glassfloor")===0?"⚔️ ":"")))+o.map)));
-    const b=document.createElement("span"); b.textContent=o.votes+" oy";
+    const b=document.createElement("span"); b.textContent=o.votes+(o.votes===1?" vote":" votes");
     d.appendChild(a); d.appendChild(b);
     d.onclick=()=>{ myVote=i; srvCmd("web_vote "+i+" "+st); renderVote(v); };
     box.appendChild(d);
@@ -1468,7 +1468,7 @@ async function pollState(){
     if(!r||!r.ok) return;
     const v=r.vote;
     if(v&&v.active&&v.options&&v.options.length) renderVote(v);
-    else { $("voteov").classList.remove("on"); if(v&&v.next){ const left=v.change_at-Math.floor(Date.now()/1000); if(left>0) fsToast("Next map: "+v.next+" ("+left+" sn)"); } }
+    else { $("voteov").classList.remove("on"); if(v&&v.next){ const left=v.change_at-Math.floor(Date.now()/1000); if(left>0) fsToast("Next map: "+v.next+" ("+left+" s)"); } }
     BHOP = !!(r.modes && r.modes.bhop); if(!BHOP && bhopHeld){ bhopHeld=false; engCmd("-jump"); }
     const m=r.mode||{}; const prev=GAMEMODE; GAMEMODE=m.mode|0;
     if(GAMEMODE===1 && prev!==1 && !(dmChoice().p)) showDm();
@@ -1476,7 +1476,7 @@ async function pollState(){
     if(GAMEMODE===2 && m.gg && m.gg.length){
       const top=[...m.gg].sort((a,b)=>b.lvl-a.lvl).slice(0,6);
       gb.replaceChildren();
-      const h=document.createElement("div"); h.innerHTML="<b>"+(GAMEMODE===3?"SURF GUNGAME":"GUNGAME")+"</b> (level/"+(m.levels|0)+")"; gb.appendChild(h);
+      const h=document.createElement("div"); h.innerHTML="<b>GUNGAME</b> (level/"+(m.levels|0)+")"; gb.appendChild(h);
       for(const p of top){ const row=document.createElement("div"); row.textContent=p.lvl+" · "+p.name+" — "+p.wpn; if(p.name===STATE.username) row.style.color="#7dff9a"; gb.appendChild(row); }
       gb.classList.add("on");
     } else gb.classList.remove("on");
@@ -1570,14 +1570,14 @@ const XH_DEFAULT={mode:"classic",color:"#36ff36",alpha:255,csize:"medium",size:4
 const XH_COLORS=["#36ff36","#00ff00","#ffff00","#00ffff","#ff00ff","#ff3030","#ffffff","#ff8c00","#4fc3ff"];
 const XH_PRESETS=[
   ["Classic 1.6",{mode:"classic",color:"#36ff36",csize:"medium"}],
-  ["Standart",{mode:"adv",color:"#36ff36",alpha:255,size:4,thick:1,gap:0,pad:1,dot:0,t:0,dyn:1}],
+  ["Standard",{mode:"adv",color:"#36ff36",alpha:255,size:4,thick:1,gap:0,pad:1,dot:0,t:0,dyn:1}],
   ["Small static",{mode:"adv",color:"#00ffff",alpha:255,size:2.5,thick:1,gap:-2,pad:1,dot:0,t:0,dyn:0}],
   ["Cross + dot",{mode:"adv",color:"#ff3030",alpha:255,size:3,thick:1,gap:0,pad:1,dot:1,t:0,dyn:0}],
   ["Dot only",{mode:"adv",color:"#ffff00",alpha:255,size:0,thick:1.5,gap:-4,pad:0,dot:1,t:0,dyn:0}],
   ["Thick T",{mode:"adv",color:"#ffff00",alpha:255,size:4,thick:2,gap:1,pad:1,dot:0,t:1,dyn:0}],
   ["Thin long",{mode:"adv",color:"#ffffff",alpha:230,size:7,thick:0.5,gap:1,pad:0,dot:0,t:0,dyn:1}],
   ["Pink mini",{mode:"adv",color:"#ff00ff",alpha:255,size:2,thick:1,gap:-1,pad:1,dot:1,t:0,dyn:0}],
-  ["AWP kafa",{mode:"adv",color:"#00ff00",alpha:255,size:5,thick:1,gap:-3,pad:1,dot:0,t:0,dyn:0}],
+  ["AWP head",{mode:"adv",color:"#00ff00",alpha:255,size:5,thick:1,gap:-3,pad:1,dot:0,t:0,dyn:0}],
 ];
 function getXh(){
   const s=STATE.settings||{};
@@ -1806,7 +1806,7 @@ window.__sprayDebug=function(){
   if(!eng){ console.log("[spray] no engine (press Play first)"); return; }
   if(!eng.em||!eng.em.FS){ console.log("[spray] no FS access. engine keys:", Object.keys(eng)); return; }
   const FS=eng.em.FS;
-  const ls=(d)=>{ try{ return FS.readdir(d).filter(x=>x!=="."&&x!==".."); }catch(e){ return "YOK:"+e.message; } };
+  const ls=(d)=>{ try{ return FS.readdir(d).filter(x=>x!=="."&&x!==".."); }catch(e){ return "MISSING:"+e.message; } };
   console.log("[spray] FS / =>", ls("/"));
   for(const d of ["cstrike","valve","/rodir","/rwdir","/rodir/cstrike","/rwdir/cstrike","rodir","rwdir"]) console.log("[spray]",d,"=>",ls(d));
   console.log("[spray] CWD attempt:", (()=>{try{return FS.cwd();}catch(e){return e.message;}})());
@@ -2134,7 +2134,7 @@ async function loadSys(){
   else cache=`<span class="sys-warn">not cached — the first Play downloads ${head?fmtMB(head):"~300 MB"}</span>`;
   const pingTxt = ping==null?`<span class="sys-bad">unreachable</span>`:`<span class="${ping<60?"sys-ok":ping<150?"sys-warn":"sys-bad"}">${ping} ms</span>`;
   const gl=sysWebGL();
-  let quota=""; try{ const est=await navigator.storage.estimate(); quota=`${fmtMB(est.usage||0)} used / ${fmtMB(est.quota||0)}`; }catch(_){ quota="bilinmiyor"; }
+  let quota=""; try{ const est=await navigator.storage.estimate(); quota=`${fmtMB(est.usage||0)} used / ${fmtMB(est.quota||0)}`; }catch(_){ quota="unknown"; }
   tb.innerHTML=
     row("User", (STATE.username||"?").replace(/</g,"&lt;")+(STATE.is_admin?" 🛡":"")) +
     row("Server", `${location.hostname} · ${authOk?'<span class="sys-ok">account server online</span>':'<span class="sys-bad">account server unreachable</span>'}`) +
@@ -2142,7 +2142,7 @@ async function loadSys(){
     row("Game files", cache) +
     row("Browser storage", quota) +
     row("Graphics", gl?gl.replace(/</g,"&lt;"):'<span class="sys-bad">No WebGL — the game cannot run</span>') +
-    row("Ekran", `${screen.width}×${screen.height} · window ${innerWidth}×${innerHeight}`) +
+    row("Screen", `${screen.width}×${screen.height} · window ${innerWidth}×${innerHeight}`) +
     row("CPU / RAM", `${navigator.hardwareConcurrency||"?"} cores${navigator.deviceMemory?" · ~"+navigator.deviceMemory+" GB":""}`);
 }
 function openSys(){ show($("syswin"),true); loadSys(); }
