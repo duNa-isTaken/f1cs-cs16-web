@@ -19,36 +19,68 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 import hashlib
 import hmac
+import ipaddress
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
-ADMIN_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "admin_actions.log")
-def admin_log(msg):
-    """Account administration log (passwords are NEVER written)."""
-    try:
-        with open(ADMIN_LOG, "a", encoding="utf-8") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " " + msg + "\n")
-    except Exception:
-        pass
 from urllib.parse import urlparse, parse_qs
 
 DB = os.environ.get("AUTH_DB", "/app/auth.db")
 PORT = int(os.environ.get("AUTH_PORT", "27017"))
 ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
+ADMIN_LOG = os.environ.get("ADMIN_LOG") or os.path.join(os.path.dirname(os.path.abspath(DB)), "admin_actions.log")
+
+def _parse_ip_set(raw):
+    out = set()
+    for part in (raw or "").split(","):
+        s = part.strip()
+        if not s:
+            continue
+        try:
+            out.add(str(ipaddress.ip_address(s)))
+        except ValueError:
+            pass
+    return out
+
+TRUSTED_PROXY_IPS = _parse_ip_set(os.environ.get("TRUSTED_PROXY_IPS", ""))
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+def _log_field(val, limit=64):
+    s = _CTRL_RE.sub(" ", str(val if val is not None else "")).strip()
+    return s[:limit]
+
+def admin_log(msg):
+    """Account administration log (passwords are NEVER written)."""
+    clean = _CTRL_RE.sub(" ", str(msg))
+    try:
+        with open(ADMIN_LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " " + clean + "\n")
+    except OSError as e:
+        print(f"warning: could not write admin log {ADMIN_LOG}: {e}", file=sys.stderr, flush=True)
+
 USER_RE = re.compile(r"^[A-Za-z0-9_.\-]{2,24}$")
 MIN_PW = 6
+MAX_PW = 256
+DUMMY_SALT = "00" * 16
 SESSION_TTL = 30 * 86400
 MAX_BODY = 1_000_000
 FAIL_LIMIT, FAIL_WINDOW = 5, 300
+IP_FAIL_LIMIT, IP_FAIL_WINDOW = 20, 300
+REG_LIMIT, REG_WINDOW = 5, 3600
+REG_PROBE_LIMIT, REG_PROBE_WINDOW = 15, 3600
+SWEEP_INTERVAL = 60
+SWEEP_MAX_KEYS = 1000
 
 _fails = {}
+_ip_fails = {}
 _regs = {}
-REG_LIMIT, REG_WINDOW = 5, 3600
-import ipaddress
+_reg_probes = {}
+_last_sweep = 0.0
 _fails_lock = threading.Lock()
+_caddy_lock = threading.Lock()
 
 def db():
     c = sqlite3.connect(DB, timeout=10)
@@ -133,16 +165,52 @@ def user_from_token(c, tok):
         return None
     return me
 
+def _sweep_limiters_locked(now):
+    global _last_sweep
+    need = (now - _last_sweep >= SWEEP_INTERVAL) or any(
+        len(d) > SWEEP_MAX_KEYS for d in (_fails, _ip_fails, _regs, _reg_probes)
+    )
+    if not need:
+        return
+    for d, win in (
+        (_fails, FAIL_WINDOW),
+        (_ip_fails, IP_FAIL_WINDOW),
+        (_regs, REG_WINDOW),
+        (_reg_probes, REG_PROBE_WINDOW),
+    ):
+        dead = []
+        for k, lst in d.items():
+            fresh = [t for t in lst if now - t < win]
+            if fresh:
+                d[k] = fresh
+            else:
+                dead.append(k)
+        for k in dead:
+            d.pop(k, None)
+    _last_sweep = now
+
 def fail_check(ip, un):
     k = (ip, un.lower()); now = time.time()
     with _fails_lock:
+        _sweep_limiters_locked(now)
         lst = [t for t in _fails.get(k, []) if now - t < FAIL_WINDOW]
-        _fails[k] = lst
-        return len(lst) >= FAIL_LIMIT
+        if lst:
+            _fails[k] = lst
+        else:
+            _fails.pop(k, None)
+        iplst = [t for t in _ip_fails.get(ip, []) if now - t < IP_FAIL_WINDOW]
+        if iplst:
+            _ip_fails[ip] = iplst
+        else:
+            _ip_fails.pop(ip, None)
+        return len(lst) >= FAIL_LIMIT or len(iplst) >= IP_FAIL_LIMIT
 
 def fail_add(ip, un):
+    now = time.time()
     with _fails_lock:
-        _fails.setdefault((ip, un.lower()), []).append(time.time())
+        _sweep_limiters_locked(now)
+        _fails.setdefault((ip, un.lower()), []).append(now)
+        _ip_fails.setdefault(ip, []).append(now)
 
 def fail_clear(ip, un):
     with _fails_lock:
@@ -153,17 +221,35 @@ def caddy_ips():
     """docker DNS: 'caddy' servisinin adres(ler)i, 60 sn onbellek"""
     import socket
     now = time.time()
-    if now - _caddy["at"] > 60:
-        try:
-            _caddy["ips"] = {i[4][0] for i in socket.getaddrinfo("caddy", None)}
-        except OSError:
-            pass
+    with _caddy_lock:
+        if now - _caddy["at"] <= 60:
+            return set(_caddy["ips"])
+    ips = None
+    try:
+        ips = {str(ipaddress.ip_address(i[4][0])) for i in socket.getaddrinfo("caddy", None)}
+    except (OSError, ValueError):
+        pass
+    with _caddy_lock:
+        if ips is not None:
+            _caddy["ips"] = ips
         _caddy["at"] = now
-    return _caddy["ips"]
+        return set(_caddy["ips"])
+
+def reg_probe_check_add(ip):
+    now = time.time()
+    with _fails_lock:
+        _sweep_limiters_locked(now)
+        lst = [t for t in _reg_probes.get(ip, []) if now - t < REG_PROBE_WINDOW]
+        if len(lst) >= REG_PROBE_LIMIT:
+            _reg_probes[ip] = lst
+            return False
+        lst.append(now); _reg_probes[ip] = lst
+        return True
 
 def reg_check_add(ip):
     now = time.time()
     with _fails_lock:
+        _sweep_limiters_locked(now)
         lst = [t for t in _regs.get(ip, []) if now - t < REG_WINDOW]
         if len(lst) >= REG_LIMIT:
             _regs[ip] = lst
@@ -206,16 +292,26 @@ class H(BaseHTTPRequestHandler):
             return {}
 
     def client_ip(self):
-        """If the request came from the Caddy container, the real client is the first address in X-Forwarded-For.
-        (Only Caddy is trusted: a LAN client connecting to 27017 directly must not be able to send a fake header.)"""
+        """If the request came from a trusted proxy (Caddy or TRUSTED_PROXY_IPS), take the rightmost
+        non-proxy IP in X-Forwarded-For so a client-supplied XFF prefix cannot spoof the rate-limit key."""
         ip = self.client_address[0]
-        if ip in caddy_ips():
-            xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-            try:
-                ipaddress.ip_address(xff)
-                return xff
-            except ValueError:
-                pass
+        try:
+            ip = str(ipaddress.ip_address(ip))
+        except ValueError:
+            pass
+        trusted = caddy_ips() | TRUSTED_PROXY_IPS
+        if ip in trusted:
+            raw = self.headers.get("X-Forwarded-For") or ""
+            for part in reversed(raw.split(",")):
+                cand = part.strip()
+                if not cand:
+                    continue
+                try:
+                    norm = str(ipaddress.ip_address(cand))
+                except ValueError:
+                    continue
+                if norm not in trusted:
+                    return norm
         return ip
 
     def do_OPTIONS(self):
@@ -327,12 +423,14 @@ class H(BaseHTTPRequestHandler):
         c = db()
         try:
             if u.path == "/api/register":
+                if not reg_probe_check_add(ip):
+                    return self._send({"ok": False, "error": "too many registration attempts from this address, try again in 1 hour"}, 429)
                 un = str(d.get("username") or "").strip()
                 pw = str(d.get("password") or "")
                 if not USER_RE.match(un):
                     return self._send({"ok": False, "error": "invalid username (2-24 chars, letters/digits/_.-)"}, 400)
-                if len(pw) < MIN_PW:
-                    return self._send({"ok": False, "error": f"password must be at least {MIN_PW} characters"}, 400)
+                if len(pw) < MIN_PW or len(pw) > MAX_PW:
+                    return self._send({"ok": False, "error": f"password must be {MIN_PW}-{MAX_PW} characters"}, 400)
                 if c.execute("SELECT 1 FROM users WHERE username=? COLLATE NOCASE", (un,)).fetchone():
                     return self._send({"ok": False, "error": "this username is taken"}, 409)
                 if not reg_check_add(ip):
@@ -351,7 +449,11 @@ class H(BaseHTTPRequestHandler):
                 if fail_check(ip, un):
                     return self._send({"ok": False, "error": "too many failed attempts, try again in 5 minutes"}, 429)
                 row = c.execute("SELECT * FROM users WHERE username=? COLLATE NOCASE", (un,)).fetchone()
-                if not row or not hmac.compare_digest(row["pwhash"], hash_pw(pw, row["salt"])):
+                if not row:
+                    hash_pw(pw, DUMMY_SALT)
+                    fail_add(ip, un)
+                    return self._send({"ok": False, "error": "wrong username or password"}, 401)
+                if not hmac.compare_digest(row["pwhash"], hash_pw(pw, row["salt"])):
                     fail_add(ip, un)
                     return self._send({"ok": False, "error": "wrong username or password"}, 401)
                 fail_clear(ip, un)
@@ -382,8 +484,8 @@ class H(BaseHTTPRequestHandler):
                     if not hmac.compare_digest(me["pwhash"], hash_pw(old, me["salt"])):
                         fail_add(ip, me["username"])
                         return self._send({"ok": False, "error": "current password is wrong"}, 401)
-                if len(new) < MIN_PW:
-                    return self._send({"ok": False, "error": f"new password must be at least {MIN_PW} characters"}, 400)
+                if len(new) < MIN_PW or len(new) > MAX_PW:
+                    return self._send({"ok": False, "error": f"new password must be {MIN_PW}-{MAX_PW} characters"}, 400)
                 if hmac.compare_digest(me["pwhash"], hash_pw(new, me["salt"])):
                     return self._send({"ok": False, "error": "the new password must differ from the old one"}, 400)
                 salt = secrets.token_hex(16)
@@ -422,7 +524,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/api/admin/user":
                 me = user_from_token(c, d.get("token"))
                 if not me or not me["is_admin"]:
-                    admin_log(f"UNAUTHORIZED ATTEMPT: {me['username'] if me else '(no session)'} -> {d.get('action')} {d.get('username')}")
+                    admin_log(f"UNAUTHORIZED ATTEMPT: {me['username'] if me else '(no session)'} -> {_log_field(d.get('action'))} {_log_field(d.get('username'))}")
                     return self._send({"ok": False, "error": "not allowed"}, 403)
                 action = d.get("action") or ""
                 target = str(d.get("username") or "").strip()
@@ -433,13 +535,17 @@ class H(BaseHTTPRequestHandler):
                     return self._send({"ok": False, "error": "user not found"}, 404)
                 tname = row["username"]
 
-                if tname.lower() == ADMIN_USER.lower() and me["username"].lower() != ADMIN_USER.lower():
-                    admin_log(f"DENIED (protected account): {me['username']} -> {action} {tname}")
+                is_main = me["username"].lower() == ADMIN_USER.lower()
+                if tname.lower() == ADMIN_USER.lower() and not is_main:
+                    admin_log(f"DENIED (protected account): {me['username']} -> {_log_field(action)} {tname}")
                     return self._send({"ok": False, "error": "this account is protected"}, 403)
+                if row["is_admin"] and not is_main and tname != me["username"]:
+                    admin_log(f"DENIED (admin target): {me['username']} -> {_log_field(action)} {tname}")
+                    return self._send({"ok": False, "error": "only the main admin can modify another admin"}, 403)
                 if action == "reset":
                     npw = str(d.get("password") or "")
-                    if len(npw) < MIN_PW:
-                        return self._send({"ok": False, "error": f"password must be at least {MIN_PW} characters"}, 400)
+                    if len(npw) < MIN_PW or len(npw) > MAX_PW:
+                        return self._send({"ok": False, "error": f"password must be {MIN_PW}-{MAX_PW} characters"}, 400)
                     salt = secrets.token_hex(16)
 
                     mc = 0 if tname == me["username"] else 1
@@ -466,6 +572,8 @@ class H(BaseHTTPRequestHandler):
                         if row["is_admin"] and n_adm <= 1:
                             return self._send({"ok": False, "error": "the last admin cannot lose admin rights"}, 400)
                     c.execute("UPDATE users SET is_admin=? WHERE username=?", (val, tname))
+                    if not val:
+                        c.execute("DELETE FROM sessions WHERE username=?", (tname,))
                     c.commit()
                     admin_log(f"ADMIN {me['username']}: {tname} " + ("made ADMIN" if val else "admin rights removed"))
                     return self._send({"ok": True, "msg": "permissions updated"})
