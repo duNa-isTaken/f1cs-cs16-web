@@ -379,6 +379,7 @@ class H(BaseHTTPRequestHandler):
                     return self._send({"ok": False, "error": "invalid session"}, 401)
                 return self._send({"ok": True, "username": me["username"],
                                    "is_admin": bool(me["is_admin"]),
+                                   "is_main": bool(me["is_admin"]) and me["username"].lower() == ADMIN_USER.lower(),
                                    "settings": jloads(me["settings"]),
                                    "has_spray": bool(me["spray"]),
                                    "must_change": bool(me["must_change"])})
@@ -515,6 +516,7 @@ class H(BaseHTTPRequestHandler):
                 tok = new_token(c, row["username"])
                 return self._send({"ok": True, "token": tok, "username": row["username"],
                                    "is_admin": bool(row["is_admin"]),
+                                   "is_main": bool(row["is_admin"]) and row["username"].lower() == ADMIN_USER.lower(),
                                    "settings": jloads(row["settings"]),
                                    "has_spray": bool(row["spray"]),
                                    "must_change": bool(row["must_change"])})
@@ -627,6 +629,9 @@ class H(BaseHTTPRequestHandler):
                     return self._send({"ok": True, "msg": "user deleted"})
                 if action == "setadmin":
                     val = 1 if d.get("admin") else 0
+                    if val and not is_main:
+                        admin_log(f"DENIED (grant admin): {me['username']} -> {_log_field(action)} {_log_field(tname)}")
+                        return self._send({"ok": False, "error": "only the main admin can grant admin rights"}, 403)
                     if not val:
                         if tname == me["username"]:
                             return self._send({"ok": False, "error": "you cannot remove your own admin rights"}, 400)

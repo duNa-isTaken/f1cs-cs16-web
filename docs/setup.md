@@ -77,9 +77,9 @@ the game zip (a few hundred MB) once; later starts use the browser cache (*My Co
 
 * Anyone can register (max 5 accounts per IP per hour). Usernames: 2-24 characters `A-Z a-z 0-9 _ . -`.
 * *Admin Panel* (start menu, admins only): reset a password (one-time password), delete accounts, make or remove
-  admins. Only the main admin can modify other admin accounts; demoting an admin revokes their web sessions
-  immediately, while in-game AMX Mod X flags remain cached until they disconnect (the main admin can kick them in
-  game).
+  admins. Only the main admin can grant or remove admin rights or modify other admin accounts; demoting an admin
+  revokes their web sessions immediately, while in-game AMX Mod X flags remain cached until they disconnect (the
+  main admin can kick them in game).
 * In game, admin accounts get AMX Mod X flags: the main admin all flags, other admins `cdefjmu`
   (kick, ban, slay, map, vote, level A, menu). `rcon` is disabled (`server.cfg` has no `rcon_password`).
 * Account data is in the Docker volume `authdb` (`auth.db`, SQLite, alongside `admin_actions.log`). Plugin state

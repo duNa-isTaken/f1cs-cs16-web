@@ -198,6 +198,57 @@ class AuthServerTestCase(unittest.TestCase):
         st, _, _ = self.req("GET", f"/api/me?token={tok_b}")
         self.assertEqual(st, 401)
 
+    def test_only_main_admin_can_grant_admin_and_is_main_flag(self):
+        main_tok = self.login_main_admin()
+        self.register_user("subadmin")
+        self.register_user("regular")
+
+        # Main admin has is_main=True on /api/me and /api/login.
+        st, d, _ = self.req("GET", "/api/me", headers={"Authorization": f"Bearer {main_tok}"})
+        self.assertEqual(st, 200)
+        self.assertTrue(d["is_admin"])
+        self.assertTrue(d["is_main"])
+        st, d, _ = self.req("POST", "/api/login", {"username": "mainadmin", "password": "mainpass123"})
+        self.assertEqual(st, 200)
+        self.assertTrue(d["is_main"])
+
+        # Main admin promotes subadmin -> succeeds.
+        st, _, _ = self.req("POST", "/api/admin/user", {"token": main_tok, "username": "subadmin", "action": "setadmin", "admin": True})
+        self.assertEqual(st, 200)
+
+        # Secondary admin has is_admin=True, is_main=False on /api/login and /api/me.
+        st, d, _ = self.req("POST", "/api/login", {"username": "subadmin", "password": "password123"})
+        self.assertEqual(st, 200)
+        self.assertTrue(d["is_admin"])
+        self.assertFalse(d["is_main"])
+        sub_tok = d["token"]
+        st, d, _ = self.req("GET", "/api/me", headers={"Authorization": f"Bearer {sub_tok}"})
+        self.assertEqual(st, 200)
+        self.assertTrue(d["is_admin"])
+        self.assertFalse(d["is_main"])
+
+        # Secondary admin cannot promote a normal user (403, stays non-admin, logged).
+        st, d, _ = self.req("POST", "/api/admin/user", {"token": sub_tok, "username": "regular", "action": "setadmin", "admin": True})
+        self.assertEqual(st, 403)
+        self.assertEqual(d["error"], "only the main admin can grant admin rights")
+
+        c = authserver.db()
+        row = c.execute("SELECT is_admin FROM users WHERE username='regular'").fetchone()
+        c.close()
+        self.assertEqual(row["is_admin"], 0)
+
+        with open(authserver.ADMIN_LOG, "r", encoding="utf-8") as f:
+            log_text = f.read()
+        self.assertIn("DENIED (grant admin): subadmin -> setadmin regular", log_text)
+
+        # Main admin can promote regular -> succeeds.
+        st, _, _ = self.req("POST", "/api/admin/user", {"token": main_tok, "username": "regular", "action": "setadmin", "admin": True})
+        self.assertEqual(st, 200)
+        c = authserver.db()
+        row = c.execute("SELECT is_admin FROM users WHERE username='regular'").fetchone()
+        c.close()
+        self.assertEqual(row["is_admin"], 1)
+
     # --- Item C: admin_actions.log persistence, sanitization, stderr warning ---
 
     def test_admin_log_location_and_newline_sanitization(self):

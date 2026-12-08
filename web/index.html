@@ -837,7 +837,7 @@ const MODS = !!CFG.mods;
 if(!MODS) document.body.classList.add("nomods");
 try{ Object.defineProperty(window,"devicePixelRatio",{configurable:true,get:function(){return 1;}}); }catch(_){}
 const AUTH = location.origin;
-let STATE = { token:null, username:null, is_admin:false, settings:{}, gameLoaded:false };
+let STATE = { token:null, username:null, is_admin:false, is_main:false, settings:{}, gameLoaded:false };
 
 (function(){
   const ol=console.log.bind(console); let kickNext=false;
@@ -989,7 +989,7 @@ $("do-register").onclick=async()=>{
 ["rg-pass2"].forEach(id=>$(id).addEventListener("keydown",e=>{if(e.key==="Enter")$("do-register").click();}));
 
 function enter(r){
-  STATE.token=r.token; STATE.username=r.username; STATE.is_admin=!!r.is_admin; STATE.settings=r.settings||{};
+  STATE.token=r.token; STATE.username=r.username; STATE.is_admin=!!r.is_admin; STATE.is_main=!!r.is_main; STATE.settings=r.settings||{};
   try{ localStorage.setItem("cs16token", r.token); }catch(_){}
   applySettingsToUI();
   show($("login"),false);
@@ -1842,7 +1842,7 @@ async function openAdmin(){
     const mk=(lbl,fn)=>{ const b=document.createElement("button"); b.className="xpbtn"; b.textContent=lbl; b.onclick=fn; td3.appendChild(b); };
     mk("🔑 Password",()=>admReset(u.username));
     if(u.username!==STATE.username){
-      mk(u.is_admin?"Remove Admin":"Make Admin",()=>admSetAdmin(u.username,!u.is_admin));
+      if(STATE.is_main) mk(u.is_admin?"Remove Admin":"Make Admin",()=>admSetAdmin(u.username,!u.is_admin));
       if(!u.is_admin) mk("🗑 Delete",()=>admDelete(u.username));
     }
     tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tbl.appendChild(tr);
@@ -2162,7 +2162,7 @@ $("rec-min").onclick=()=>show($("recyclewin"),false);
   let tok=null; try{ tok=localStorage.getItem("cs16token"); }catch(_){}
   if(tok){
     const r=await api("/api/me","GET",null,tok);
-    if(r.ok){ gateEnter({token:tok,username:r.username,is_admin:r.is_admin,settings:r.settings,must_change:r.must_change}); return; }
+    if(r.ok){ gateEnter({token:tok,username:r.username,is_admin:r.is_admin,is_main:r.is_main,settings:r.settings,must_change:r.must_change}); return; }
   }
   drawCross();
 })();
