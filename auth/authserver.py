@@ -4,7 +4,8 @@
 Endpoints (JSON):
   POST /api/register {username,password}      POST /api/login {username,password}
   POST /api/logout {token}                    POST /api/password {token,old?,new}
-  GET  /api/me?token=                         GET  /api/gameauth?token=   (used by the f1cs_auth AMXX plugin)
+  POST /api/gameticket {token}                GET  /api/me  (Authorization: Bearer or ?token=)
+  GET  /api/gameauth?token=                   (used by the f1cs_auth AMXX plugin; accepts ticket or legacy token)
   POST /api/settings {token,settings}         POST/GET /api/spray
   GET  /api/admin/users?token= (admin)        POST /api/admin/user {token,username,action: reset|delete|setadmin}
   GET  /api/players /api/myteam /api/rank /api/state /api/busy   (read the plugin JSON files in /gamedata)
@@ -73,6 +74,8 @@ REG_LIMIT, REG_WINDOW = 5, 3600
 REG_PROBE_LIMIT, REG_PROBE_WINDOW = 15, 3600
 SWEEP_INTERVAL = 60
 SWEEP_MAX_KEYS = 1000
+TICKET_TTL = 120
+TICKET_MAX_PER_USER = 5
 
 _fails = {}
 _ip_fails = {}
@@ -81,6 +84,8 @@ _reg_probes = {}
 _last_sweep = 0.0
 _fails_lock = threading.Lock()
 _caddy_lock = threading.Lock()
+_tickets = {}
+_tickets_lock = threading.Lock()
 
 def db():
     c = sqlite3.connect(DB, timeout=10)
@@ -257,6 +262,37 @@ def reg_check_add(ip):
         lst.append(now); _regs[ip] = lst
         return True
 
+def _prune_tickets_locked(now):
+    dead = [t for t, (_, ts) in _tickets.items() if now - ts >= TICKET_TTL]
+    for t in dead:
+        _tickets.pop(t, None)
+
+def issue_ticket(username):
+    now = time.time()
+    with _tickets_lock:
+        _prune_tickets_locked(now)
+        mine = sorted((ts, t) for t, (u, ts) in _tickets.items() if u == username)
+        while len(mine) >= TICKET_MAX_PER_USER:
+            _, oldest = mine.pop(0)
+            _tickets.pop(oldest, None)
+        tok = secrets.token_hex(24)
+        _tickets[tok] = (username, now)
+        return tok
+
+def consume_ticket(tok):
+    if not tok or not isinstance(tok, str):
+        return None
+    now = time.time()
+    with _tickets_lock:
+        _prune_tickets_locked(now)
+        entry = _tickets.pop(tok, None)
+        if not entry:
+            return None
+        username, ts = entry
+        if now - ts >= TICKET_TTL:
+            return None
+        return username
+
 def read_json(path):
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         return json.load(f)
@@ -270,7 +306,18 @@ class H(BaseHTTPRequestHandler):
     def _cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+    def _bearer_token(self):
+        auth = self.headers.get("Authorization") or ""
+        if auth.lower().startswith("bearer "):
+            tok = auth[7:].strip()
+            if tok:
+                return tok
+        return ""
+
+    def _get_token(self, q):
+        return self._bearer_token() or (q.get("token") or [""])[0]
 
     def _send(self, obj, code=200):
         body = json.dumps(obj).encode()
@@ -323,7 +370,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
-        tok = (q.get("token") or [""])[0]
+        tok = self._get_token(q)
         c = db()
         try:
             if u.path == "/api/me":
@@ -336,7 +383,15 @@ class H(BaseHTTPRequestHandler):
                                    "has_spray": bool(me["spray"]),
                                    "must_change": bool(me["must_change"])})
             if u.path == "/api/gameauth":
-                me = user_from_token(c, tok)
+                me = None
+                tuser = consume_ticket(tok)
+                if tuser:
+                    row = c.execute("SELECT * FROM users WHERE username=?", (tuser,)).fetchone()
+                    if row and not row["must_change"]:
+                        me = row
+                if not me:
+                    # Legacy session-token fallback for rolling deploy compatibility; remove in a later release.
+                    me = user_from_token(c, tok)
                 if not me:
                     return self._send({"ok": False, "error": "invalid session"}, 401)
                 return self._send({"ok": True, "username": me["username"], "is_admin": bool(me["is_admin"])})
@@ -465,11 +520,18 @@ class H(BaseHTTPRequestHandler):
                                    "must_change": bool(row["must_change"])})
 
             if u.path == "/api/logout":
-                tok = d.get("token")
+                tok = self._bearer_token() or d.get("token")
                 if isinstance(tok, str) and tok:
                     c.execute("DELETE FROM sessions WHERE token=?", (tok,))
                     c.commit()
                 return self._send({"ok": True})
+
+            if u.path == "/api/gameticket":
+                tok = self._bearer_token() or d.get("token")
+                me = user_from_token(c, tok)
+                if not me:
+                    return self._send({"ok": False, "error": "invalid session"}, 401)
+                return self._send({"ok": True, "ticket": issue_ticket(me["username"])})
 
             if u.path == "/api/password":
                 tok = d.get("token")

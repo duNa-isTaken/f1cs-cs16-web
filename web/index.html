@@ -864,8 +864,9 @@ function showDisconnect(msg){
 }
 
 const $ = (id) => document.getElementById(id);
-async function api(path, method="GET", body=null){
+async function api(path, method="GET", body=null, token=null){
   const opt = { method, headers:{} };
+  if(token){ opt.headers["Authorization"]="Bearer "+token; }
   if(body){ opt.headers["Content-Type"]="application/json"; opt.body=JSON.stringify(body); }
   const r = await fetch(`${AUTH}${path}`, opt);
   return r.json().catch(()=>({ok:false,error:"server error"}));
@@ -1081,7 +1082,7 @@ let teamReq=null, teamReqT=0;
 async function syncTeam(){
   if(!STATE.token || !document.body.classList.contains("playing")) return;
   try{
-    const r=await api("/api/myteam?token="+encodeURIComponent(STATE.token));
+    const r=await api("/api/myteam","GET",null,STATE.token);
     if(!r||!r.ok||!r.team) return;
     const t = r.team==="CT" ? "ct" : r.team==="T" ? "t" : null;
     if(!t) return;
@@ -1298,7 +1299,7 @@ function renderAdminBots(b){
 async function loadAdminPlayers(){
   const box=$("am-players");
   try{
-    const r=await api("/api/players?token="+encodeURIComponent(STATE.token));
+    const r=await api("/api/players","GET",null,STATE.token);
     if(!r||!r.ok){ box.textContent=(r&&r.error)?r.error:"could not be loaded"; return; }
     AM_MODES=r.modes||{}; renderAdminGlobals();
     renderAdminBots(r.bots||{});
@@ -1463,7 +1464,7 @@ function renderVote(v){
 async function pollState(){
   if(!STATE.token || !document.body.classList.contains("playing")) return;
   try{
-    const r=await api("/api/state?token="+encodeURIComponent(STATE.token));
+    const r=await api("/api/state","GET",null,STATE.token);
     if(!r||!r.ok) return;
     const v=r.vote;
     if(v&&v.active&&v.options&&v.options.length) renderVote(v);
@@ -1509,7 +1510,7 @@ function openSettings(){
   show($("setwin"),true);
   $("sens-val").value = STATE.settings.sens||sens||2.5;
   gfxToUI();
-  api(`/api/spray?token=${encodeURIComponent(STATE.token)}`).then(r=>{
+  api("/api/spray","GET",null,STATE.token).then(r=>{
     if(r&&r.ok&&typeof r.spray==="string"&&/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(r.spray)){
       const im=new Image(); im.src=r.spray; im.style.cssText="max-width:120px;border:1px solid #888"; $("spray-prev").replaceChildren(im); }
   }).catch(()=>{});
@@ -1745,7 +1746,7 @@ async function applySpray(){
   const eng=window.__engine;
   if(!eng||!eng.em||!eng.em.FS) return false;
   try{
-    const r=await api(`/api/spray?token=${encodeURIComponent(STATE.token)}`);
+    const r=await api("/api/spray","GET",null,STATE.token);
     if(!r||!r.ok||!r.spray) return false;
     const wad=await imageToSprayWad(r.spray); if(!wad) return false;
     let wrote=false;
@@ -1829,7 +1830,7 @@ async function openAdmin(){
   show($("adminwin"),true);
   $("admin-me").textContent=STATE.username;
   const box=$("admin-users"); box.textContent="Loading…";
-  const r=await api(`/api/admin/users?token=${encodeURIComponent(STATE.token)}`);
+  const r=await api("/api/admin/users","GET",null,STATE.token);
   if(!r.ok){ box.textContent=r.error||"could not be loaded"; return; }
   const tbl=document.createElement("table"); tbl.className="ulist";
   tbl.innerHTML="<tr><th>User</th><th>Role</th><th>Actions</th></tr>";
@@ -1874,7 +1875,17 @@ function resyncAll(){
   const skin = myTeam==="ct" ? (STATE.settings.ctSkin||"-") : (STATE.settings.tSkin||"-");
   srvCmd("web_skin "+skin);
 }
-function sendAuth(){ if(STATE.token) srvCmd("web_auth "+STATE.token); }
+let authInFlight=false;
+async function sendAuth(){
+  if(!STATE.token || authInFlight) return;
+  authInFlight=true;
+  try{
+    const r=await api("/api/gameticket","POST",{token:STATE.token},STATE.token);
+    if(r&&r.ok&&typeof r.ticket==="string"&&r.ticket){ srvCmd("web_auth "+r.ticket); return; }
+  }catch(_){}
+  finally{ authInFlight=false; }
+  srvCmd("web_auth "+STATE.token);
+}
 function sendKnife(){ if(!MODS) return; const k=STATE.settings.knife; srvCmd("web_knife "+(k&&k!=="default"?k:"-")); }
 async function selectKnife(id){
   STATE.settings.knife = id==="default" ? "" : id;
@@ -1979,7 +1990,7 @@ function showRankProfile(p,i){
 }
 async function loadRank(){
   const box=$("rank-body"); box.textContent="Loading…";
-  const r=await api("/api/rank?token="+encodeURIComponent(STATE.token));
+  const r=await api("/api/rank","GET",null,STATE.token);
   if(!r||!r.ok){ box.textContent=(r&&r.error)?r.error:"could not be loaded"; return; }
   if(!r.rank||!r.rank.length){ box.innerHTML="<p style='color:#777'>No stats yet — play a bit and they will show up here 🙂</p>"; return; }
   const medal=i=>i===0?"🥇":i===1?"🥈":i===2?"🥉":("#"+(i+1));
@@ -2116,7 +2127,7 @@ async function loadSys(){
   const [ping,meta,head,authOk]=await Promise.all([
     sysPing(), sysCacheMeta(),
     fetch("gamefiles.zip",{method:"HEAD",cache:"no-store"}).then(r=>parseInt(r.headers.get("Content-Length")||"0",10)).catch(()=>0),
-    api("/api/me?token="+encodeURIComponent(STATE.token||"")).then(r=>!!(r&&r.ok)).catch(()=>false)
+    api("/api/me","GET",null,STATE.token||"").then(r=>!!(r&&r.ok)).catch(()=>false)
   ]);
   let cache;
   if(meta&&meta.size){ cache = (!head||head===meta.size) ? `<span class="sys-ok">✓ cached, up to date (${fmtMB(meta.size)})</span>` : `<span class="sys-warn">⚠ outdated — Play downloads the new files (${fmtMB(head)})</span>`; }
@@ -2150,7 +2161,7 @@ $("rec-min").onclick=()=>show($("recyclewin"),false);
 (async()=>{
   let tok=null; try{ tok=localStorage.getItem("cs16token"); }catch(_){}
   if(tok){
-    const r=await api(`/api/me?token=${encodeURIComponent(tok)}`);
+    const r=await api("/api/me","GET",null,tok);
     if(r.ok){ gateEnter({token:tok,username:r.username,is_admin:r.is_admin,settings:r.settings,must_change:r.must_change}); return; }
   }
   drawCross();

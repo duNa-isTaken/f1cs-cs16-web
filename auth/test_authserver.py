@@ -51,6 +51,8 @@ class AuthServerTestCase(unittest.TestCase):
         with authserver._caddy_lock:
             authserver._caddy["ips"] = set()
             authserver._caddy["at"] = time.time()
+        with authserver._tickets_lock:
+            authserver._tickets.clear()
         authserver.TRUSTED_PROXY_IPS = set()
         authserver.init_db()
 
@@ -250,6 +252,72 @@ class AuthServerTestCase(unittest.TestCase):
         authserver.TRUSTED_PROXY_IPS = {"198.51.100.10"}
         h = self._make_handler("192.0.2.2", "1.2.3.4, 203.0.113.5, 198.51.100.10")
         self.assertEqual(h.client_ip(), "203.0.113.5")
+
+    # --- Item D: Bearer header, ?token fallback, game tickets, CORS ---
+
+    def test_bearer_header_and_query_fallback(self):
+        tok = self.register_user("beareruser")
+        st, d, _ = self.req("GET", "/api/me", headers={"Authorization": f"Bearer {tok}"})
+        self.assertEqual(st, 200)
+        self.assertEqual(d["username"], "beareruser")
+
+        # Legacy ?token= fallback still works.
+        st, d, _ = self.req("GET", f"/api/me?token={tok}")
+        self.assertEqual(st, 200)
+        self.assertEqual(d["username"], "beareruser")
+
+        # Authorization header takes precedence over query parameter.
+        st, d, _ = self.req("GET", "/api/me?token=invalid", headers={"Authorization": f"Bearer {tok}"})
+        self.assertEqual(st, 200)
+        self.assertEqual(d["username"], "beareruser")
+
+    def test_cors_preflight_allows_authorization(self):
+        st, _, hdrs = self.req("OPTIONS", "/api/me")
+        self.assertEqual(st, 204)
+        allow_hdrs = hdrs.get("Access-Control-Allow-Headers", "")
+        self.assertIn("Authorization", allow_hdrs)
+        self.assertIn("Content-Type", allow_hdrs)
+
+    def test_gameticket_issue_single_use_and_cap(self):
+        tok = self.register_user("ticketuser")
+        tickets = []
+        for _ in range(authserver.TICKET_MAX_PER_USER + 1):
+            st, d, _ = self.req("POST", "/api/gameticket", {"token": tok})
+            self.assertEqual(st, 200)
+            t = d["ticket"]
+            self.assertEqual(len(t), 48)
+            self.assertRegex(t, r"^[0-9a-f]{48}$")
+            tickets.append(t)
+
+        # Oldest (1st) ticket was dropped when the 6th was issued.
+        st, _, _ = self.req("GET", f"/api/gameauth?token={tickets[0]}")
+        self.assertEqual(st, 401)
+
+        # 2nd ticket works once, then is consumed (single-use).
+        st, d, _ = self.req("GET", f"/api/gameauth?token={tickets[1]}")
+        self.assertEqual(st, 200)
+        self.assertEqual(d["username"], "ticketuser")
+        self.assertFalse(d["is_admin"])
+
+        st, _, _ = self.req("GET", f"/api/gameauth?token={tickets[1]}")
+        self.assertEqual(st, 401)
+
+    def test_gameticket_expiry(self):
+        tok = self.register_user("expireuser")
+        t0 = 1_700_000_000.0
+        with mock.patch.object(authserver.time, "time", return_value=t0):
+            st, d, _ = self.req("POST", "/api/gameticket", headers={"Authorization": f"Bearer {tok}"})
+            self.assertEqual(st, 200)
+            ticket = d["ticket"]
+        with mock.patch.object(authserver.time, "time", return_value=t0 + authserver.TICKET_TTL + 1):
+            st, _, _ = self.req("GET", f"/api/gameauth?token={ticket}")
+            self.assertEqual(st, 401)
+
+    def test_gameauth_legacy_session_token_fallback(self):
+        tok = self.register_user("legacygame")
+        st, d, _ = self.req("GET", f"/api/gameauth?token={tok}")
+        self.assertEqual(st, 200)
+        self.assertEqual(d["username"], "legacygame")
 
 
 if __name__ == "__main__":
